@@ -38,7 +38,7 @@ object AgendaReminderScheduler {
             if (canExact) {
                 val showIntent = PendingIntent.getActivity(
                     context,
-                    (event.id.toInt() and 0x7FFFFFFF).coerceAtLeast(1000) + 50000,
+                    (event.id.toInt() and 0x7FFFFFFF) + 50000,
                     Intent(context, MainActivity::class.java),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
@@ -50,6 +50,15 @@ object AgendaReminderScheduler {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
             }
         }
+    }
+
+    // Before per-event URIs, every ID below 1000 shared one pending intent.
+    fun removeLegacy(context: Context, id: Long) {
+        val old = PendingIntent.getBroadcast(context, (id.toInt() and Int.MAX_VALUE).coerceAtLeast(1000),
+            Intent(context, AgendaReminderReceiver::class.java),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE) ?: return
+        context.getSystemService(AlarmManager::class.java).cancel(old)
+        old.cancel()
     }
 
     fun cancel(context: Context, eventId: Long) {
@@ -69,13 +78,14 @@ object AgendaReminderScheduler {
         subtitle: String
     ): PendingIntent {
         val intent = Intent(context, AgendaReminderReceiver::class.java).apply {
+            data = android.net.Uri.parse("hfuu://agenda/$eventId")
             putExtra(AgendaReminderReceiver.EXTRA_EVENT_ID, eventId)
             putExtra(AgendaReminderReceiver.EXTRA_TITLE, title)
             putExtra(AgendaReminderReceiver.EXTRA_SUBTITLE, subtitle)
         }
         return PendingIntent.getBroadcast(
             context,
-            (eventId.toInt() and 0x7FFFFFFF).coerceAtLeast(1000),
+            (eventId.toInt() and 0x7FFFFFFF),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

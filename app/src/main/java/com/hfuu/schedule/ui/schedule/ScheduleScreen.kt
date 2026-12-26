@@ -1,11 +1,18 @@
 package com.hfuu.schedule.ui.schedule
 
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.layout
+import com.hfuu.schedule.ui.theme.PageSpring
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -110,8 +117,10 @@ fun ScheduleScreen(
     val memoEnabled by viewModel.memoEnabled.collectAsState()
 
     val visibleDayCount = if (hideWeekends) 5 else 7
-    val currentWeek = remember(semester) { semester.currentWeek() }
-    val today = remember { LocalDate.now() }
+    val now by minuteClock()
+    val today = now.toLocalDate()
+    val currentWeek = semester.weekForDate(today)
+    var showWeeks by rememberSaveable { mutableStateOf(false) }
     val totalWeeks = semester.totalWeeks.coerceAtLeast(1)
     val coroutineScope = rememberCoroutineScope()
 
@@ -120,21 +129,29 @@ fun ScheduleScreen(
         pageCount = { totalWeeks }
     )
 
-    LaunchedEffect(pagerState.currentPage) {
-        val pagedWeek = pagerState.currentPage + 1
-        if (pagedWeek != selectedWeek) {
-            viewModel.selectWeek(pagedWeek)
+    // The pager owns gestures. Only settled pages are persisted; never feed a
+    // transient page back into an in-flight fling.
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.drop(1).collect { page ->
+            viewModel.selectWeek(page + 1)
+        }
+    }
+    LaunchedEffect(selectedWeek, totalWeeks) {
+        val page = (selectedWeek - 1).coerceIn(0, totalWeeks - 1)
+        if (!pagerState.isScrollInProgress && pagerState.currentPage != page) {
+            pagerState.scrollToPage(page)
         }
     }
 
-    LaunchedEffect(selectedWeek, totalWeeks) {
-        val targetPage = (selectedWeek - 1).coerceIn(0, totalWeeks - 1)
-        if (pagerState.currentPage != targetPage) {
-            pagerState.animateScrollToPage(targetPage)
+    fun goToWeek(page: Int) {
+        val target = page.coerceIn(0, totalWeeks - 1)
+        coroutineScope.launch {
+            pagerState.animateScrollToPage(target, animationSpec = PageSpring)
         }
     }
 
     var detailCourse by remember { mutableStateOf<CourseEntity?>(null) }
+    var moveWeek by remember { mutableStateOf<Int?>(null) }
     var editingCourse by remember { mutableStateOf<CourseEntity?>(null) }
     var showAddCourseDialog by remember { mutableStateOf(false) }
 
@@ -144,6 +161,16 @@ fun ScheduleScreen(
     var showAddChooser by remember { mutableStateOf(false) }
 
     val activeWeek = (pagerState.currentPage + 1).coerceIn(1, totalWeeks)
+    var previousWeek by rememberSaveable { mutableStateOf(currentWeek) }
+    LaunchedEffect(currentWeek) {
+        if (previousWeek != null && activeWeek == previousWeek && currentWeek != null &&
+            !pagerState.isScrollInProgress) goToWeek(currentWeek - 1)
+        previousWeek = currentWeek
+    }
+    if (showWeeks) {
+        WeekChooser(semester, courses, visibleDayCount, activeWeek, currentWeek,
+            onSelect = { showWeeks = false; goToWeek(it - 1) }, dismiss = { showWeeks = false })
+    }
     val activeWeekCourses = remember(courses, activeWeek, visibleDayCount) {
         deduplicateWeekCourses(courses, activeWeek, visibleDayCount)
     }
@@ -166,185 +193,52 @@ fun ScheduleScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // 顶部栏：周次切换 + 教务导入 + 添加按钮
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.surface)
-            ) {
-                if (isMasses) {
+            Column(Modifier.fillMaxWidth().background(colors.surface).padding(horizontal = 12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (isMasses) TopBarMascot(size = 30.dp, onQuote = { viewModel.postToast(it) })
                     Text(
-                        text = "CHRONICLE",
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 24.sp,
-                        letterSpacing = 5.sp,
-                        color = MassesCobalt.copy(alpha = 0.065f),
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 110.dp)
+                        "第 $activeWeek 周 ⌄", fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary, maxLines = 1,
+                        modifier = Modifier.weight(1f).clip(metrics.buttonShape)
+                            .clickable(onClickLabel = "选择周次") { showWeeks = true }
+                            .padding(vertical = 8.dp), overflow = TextOverflow.Ellipsis
                     )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (isMasses) {
-                        TopBarMascot(
-                            size = 32.dp,
-                            onQuote = { viewModel.postToast(it) }
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                    IconButton(onClick = { goToWeek(pagerState.targetPage - 1) },
+                        enabled = activeWeek > 1) {
+                        Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一周")
                     }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isMasses) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .height(17.dp)
-                                        .background(MassesCobalt)
-                                )
-                                Spacer(Modifier.width(3.dp))
-                            }
-                            IconButton(
-                                onClick = {
-                                    if (activeWeek > 1) {
-                                        coroutineScope.launch { pagerState.animateScrollToPage(activeWeek - 2) }
-                                    }
-                                },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一周", tint = colors.textPrimary)
-                            }
-                            Text(
-                                text = "第 $activeWeek 周",
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary,
-                                letterSpacing = if (isMasses) 0.5.sp else 0.sp,
-                                maxLines = 1
-                            )
-                            IconButton(
-                                onClick = {
-                                    if (activeWeek < totalWeeks) {
-                                        coroutineScope.launch { pagerState.animateScrollToPage(activeWeek) }
-                                    }
-                                },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(Icons.Rounded.ChevronRight, contentDescription = "下一周", tint = colors.textPrimary)
-                            }
-                            if (activeWeek != currentWeek) {
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = if (isMasses) "本周 ↵" else "回本周",
-                                    fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
-                                    fontSize = 10.sp,
-                                    color = if (isMasses) MassesCrimson else colors.primary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(if (isMasses) 2.dp else 10.dp))
-                                        .background(if (isMasses) colors.accentCrimsonBg else colors.primaryLight)
-                                        .then(
-                                            if (isMasses) Modifier.border(0.8.dp, MassesCrimson.copy(alpha = 0.5f), RoundedCornerShape(2.dp))
-                                            else Modifier
-                                        )
-                                        .clickable {
-                                            coroutineScope.launch {
-                                                pagerState.animateScrollToPage((currentWeek - 1).coerceIn(0, totalWeeks - 1))
-                                            }
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        val memoSuffix = if (memoEnabled && activeWeekMemoCount > 0) " · $activeWeekMemoCount 备忘" else ""
-                        Text(
-                            text = if (isMasses) {
-                                "${semester.shortLabel} // W-${activeWeek.toString().padStart(2, '0')} · ${semester.formatDateRangeForWeek(activeWeek, visibleDayCount)} · ${activeWeekCourses.size}C$memoSuffix"
-                            } else {
-                                "${semester.shortLabel} · ${semester.formatDateRangeForWeek(activeWeek, visibleDayCount)} · ${activeWeekCourses.size} 节课$memoSuffix"
-                            },
-                            fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
-                            fontSize = if (isMasses) 10.sp else 11.5.sp,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
+                    IconButton(onClick = { goToWeek(pagerState.targetPage + 1) },
+                        enabled = activeWeek < totalWeeks) {
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = "下一周")
                     }
-
-                    Spacer(modifier = Modifier.width(5.dp))
-
-                    Surface(
-                        shape = RoundedCornerShape(if (isMasses) 2.dp else 18.dp),
-                        color = colors.primaryLight,
-                        modifier = Modifier
-                            .then(
-                                if (isMasses) Modifier.border(1.dp, MassesCobalt.copy(alpha = 0.55f), RoundedCornerShape(2.dp))
-                                else Modifier
-                            )
-                            .clickable { onOpenJwxtImport() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CloudDownload,
-                                contentDescription = "教务导入",
-                                tint = colors.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("教务导入", fontSize = 11.5.sp, color = colors.primary, fontWeight = FontWeight.SemiBold)
-                        }
+                    IconButton(onClick = onOpenJwxtImport) {
+                        Icon(Icons.Rounded.CloudDownload, contentDescription = "教务导入", tint = colors.primaryDeep)
                     }
-
-                    Spacer(modifier = Modifier.width(5.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(if (isMasses) RoundedCornerShape(2.dp) else CircleShape)
-                            .background(if (isMasses) MassesInk else colors.primary)
-                            .clickable {
-                                if (memoEnabled) {
-                                    showAddChooser = true
-                                } else {
-                                    showAddCourseDialog = true
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "添加",
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp)
-                        )
-                        if (isMasses) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(5.dp)
-                                    .background(MassesCobalt)
-                            )
-                        }
+                    IconButton(onClick = {
+                        if (memoEnabled) showAddChooser = true else showAddCourseDialog = true
+                    }) {
+                        Icon(Icons.Rounded.Add, contentDescription = "添加", tint = Color.White,
+                            modifier = Modifier.size(34.dp).background(
+                                if (isMasses) MassesInk else colors.primary, metrics.buttonShape
+                            ).padding(5.dp))
                     }
                 }
-            }
-
-            if (isMasses) {
-                Row(modifier = Modifier.fillMaxWidth().height(1.dp)) {
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight().background(MassesCobalt.copy(alpha = 0.6f)))
-                    Box(modifier = Modifier.width(24.dp).fillMaxHeight().background(MassesInk))
-                    Box(modifier = Modifier.width(8.dp).fillMaxHeight().background(MassesCrimson))
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    val memo = if (activeWeekMemoCount > 0) " · $activeWeekMemoCount 备忘" else ""
+                    Text(
+                        "${semester.shortLabel} · ${semester.formatDateRangeForWeek(activeWeek, visibleDayCount)}",
+                        color = colors.textSecondary, fontSize = 12.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                    )
+                    Text("${activeWeekCourses.size} 节课$memo", color = colors.primaryDeep,
+                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    if (currentWeek != null && activeWeek != currentWeek) {
+                        Text("回本周", color = colors.primaryDeep, fontSize = 12.sp,
+                            modifier = Modifier.padding(start = 8.dp).clip(metrics.buttonShape)
+                                .background(colors.primaryLight).clickable { goToWeek(currentWeek - 1) }
+                                .padding(horizontal = 9.dp, vertical = 3.dp))
+                    }
                 }
             }
 
@@ -365,6 +259,7 @@ fun ScheduleScreen(
                     week = pageWeek,
                     semester = semester,
                     today = today,
+                    minute = now.hour * 60 + now.minute,
                     visibleDayCount = visibleDayCount,
                     timeSlots = timeSlots,
                     weekCourses = pageCourses,
@@ -408,10 +303,10 @@ fun ScheduleScreen(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.primary)
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.primaryDeep)
                             Spacer(Modifier.width(10.dp))
                             Column {
-                                Text("添加课程", fontWeight = FontWeight.SemiBold, color = colors.primary, fontSize = 15.sp)
+                                Text("添加课程", fontWeight = FontWeight.SemiBold, color = colors.primaryDeep, fontSize = 15.sp)
                                 Text("手动新增一门常规课程", fontSize = 12.sp, color = colors.textSecondary)
                             }
                         }
@@ -472,6 +367,8 @@ fun ScheduleScreen(
         CourseDetailDialog(
             course = course,
             conflictingCourses = conflictingCourses,
+            displayedWeek = activeWeek,
+            onMove = { moveWeek = activeWeek; editingCourse = course; detailCourse = null },
             onSwitchCourse = { detailCourse = it },
             timeSlots = timeSlots,
             memoEnabled = memoEnabled,
@@ -507,13 +404,20 @@ fun ScheduleScreen(
     if (showAddCourseDialog || editingCourse != null) {
         CourseEditorDialog(
             initial = editingCourse,
+            moveWeek = moveWeek,
+            totalWeeks = totalWeeks,
             maxSection = timeSlots.size.coerceAtLeast(10),
             onDismiss = {
+                moveWeek = null
                 showAddCourseDialog = false
                 editingCourse = null
             },
             onConfirm = { saved ->
-                viewModel.saveCourse(saved)
+                val week = moveWeek
+                val original = editingCourse
+                if (week != null && original != null) viewModel.moveWeek(original, week, saved)
+                else viewModel.saveCourse(saved)
+                moveWeek = null
                 showAddCourseDialog = false
                 editingCourse = null
             }
@@ -562,7 +466,7 @@ fun ScheduleScreen(
     }
 }
 
-private fun deduplicateWeekCourses(
+internal fun deduplicateWeekCourses(
     courses: List<CourseEntity>,
     week: Int,
     visibleDayCount: Int
@@ -646,6 +550,7 @@ private fun WeekSchedulePage(
     week: Int,
     semester: SemesterConfig,
     today: LocalDate,
+    minute: Int,
     visibleDayCount: Int,
     timeSlots: List<TimeSlot>,
     weekCourses: List<CourseEntity>,
@@ -661,7 +566,16 @@ private fun WeekSchedulePage(
     val metrics = AppTheme.metrics
     val isMasses = metrics.isMasses
 
+    var chosenDay by remember(week) { mutableStateOf<Int?>(null) }
+    chosenDay?.let { day ->
+        DayPlan(semester.dateFor(week, day), weekCourses.filter { it.dayOfWeek == day }, timeSlots,
+            open = { chosenDay = null; onCourseClick(it) }, dismiss = { chosenDay = null })
+    }
     Column(modifier = Modifier.fillMaxSize()) {
+        // Keep the ribbon inside its page so crossing a week boundary never resizes the pager.
+        if (semester.weekForDate(today) == week && today.dayOfWeek.value <= visibleDayCount) {
+            LessonRibbon(weekCourses, timeSlots, today.dayOfWeek.value, minute, onCourseClick)
+        }
         // 星期与日期表头（自动适配 5 天或 7 天列宽）
         Row(
             modifier = Modifier
@@ -681,7 +595,7 @@ private fun WeekSchedulePage(
                     fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isMasses) MassesCobalt else colors.textSecondary
+                    color = if (isMasses) AppTheme.colors.primaryDeep else colors.textSecondary
                 )
             }
 
@@ -694,6 +608,7 @@ private fun WeekSchedulePage(
                         .padding(horizontal = if (isFiveDayMode) 4.dp else 2.dp)
                         .clip(RoundedCornerShape(if (isMasses) 2.dp else 10.dp))
                         .background(if (isToday) colors.primary else Color.Transparent)
+                        .clickable(onClickLabel = "查看当天课程与空节") { chosenDay = day }
                         .then(
                             if (isMasses && !isToday) {
                                 Modifier.border(0.6.dp, colors.divider.copy(alpha = 0.8f), RoundedCornerShape(2.dp))
@@ -713,14 +628,14 @@ private fun WeekSchedulePage(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = if (isFiveDayMode) "周${DAY_LABELS[day - 1]}" else DAY_LABELS[day - 1],
-                            fontSize = if (isFiveDayMode) 13.sp else 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (isToday) Color.White else colors.textPrimary
                         )
                         Text(
                             text = if (isMasses) date.dayOfMonth.toString().padStart(2, '0') else "${date.dayOfMonth}",
                             fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
-                            fontSize = 10.5.sp,
+                            fontSize = 16.sp, fontWeight = FontWeight.Bold,
                             color = if (isToday) Color.White.copy(alpha = 0.92f) else colors.textTertiary
                         )
                     }
@@ -729,7 +644,7 @@ private fun WeekSchedulePage(
         }
 
         HorizontalDivider(
-            color = if (isMasses) MassesCobalt.copy(alpha = 0.35f) else colors.divider,
+            color = if (isMasses) AppTheme.colors.primaryDeep.copy(alpha = 0.35f) else colors.divider,
             thickness = if (isMasses) 0.9.dp else 0.6.dp
         )
 
@@ -752,11 +667,21 @@ private fun WeekSchedulePage(
                     .background(if (isMasses) colors.surface.copy(alpha = 0.92f) else colors.surface)
                     .clickable { onOpenTimeSettings() }
             ) {
+                val isThisWeek = semester.weekForDate(today) == week
                 timeSlots.forEach { slot ->
+                    val progress = if (isThisWeek) slot.elapsedFraction(minute) else null
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(ROW_HEIGHT)
+                            .drawBehind {
+                                if (progress != null) {
+                                    drawRect(colors.primaryLight)
+                                    val x = size.width - 2.dp.toPx()
+                                    drawLine(colors.primary, Offset(x, 0f),
+                                        Offset(x, size.height * progress), 3.dp.toPx())
+                                }
+                            }
                             .border(
                                 width = 0.35.dp,
                                 color = if (isMasses) MassesGridBlue.copy(alpha = 0.16f) else colors.divider.copy(alpha = 0.5f)
@@ -783,7 +708,7 @@ private fun WeekSchedulePage(
                                 fontSize = if (isMasses) 12.sp else 13.sp,
                                 lineHeight = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isMasses) MassesInk else colors.textPrimary
+                                color = if (progress != null) colors.primaryDeep else colors.textPrimary
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
@@ -821,32 +746,36 @@ private fun WeekSchedulePage(
                         }
                     }
                     val dayCourseLayouts = remember(dayCourses) { computeDayCourseLayouts(dayCourses) }
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    ) {
-                        val columnWidth = maxWidth
-                        // 背景网格线：开启备忘录时点击空白格子可直接添加该时段备忘
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            repeat(totalRows) { rowIdx ->
-                                val section = rowIdx + 1
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(ROW_HEIGHT)
-                                        .border(
-                                            width = 0.35.dp,
-                                            color = if (isMasses) MassesGridBlue.copy(alpha = 0.12f) else colors.divider.copy(alpha = 0.6f)
-                                        )
-                                        .then(
-                                            if (memoEnabled) {
-                                                Modifier.clickable { onEmptySlotClick(day, section) }
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                )
+                    val grid = if (isMasses) MassesGridBlue.copy(alpha = .12f) else colors.divider
+                    val liveRow = if (semester.dateFor(week, day) == today) {
+                        timeSlots.firstNotNullOfOrNull { slot ->
+                            slot.elapsedFraction(minute)?.let { slot.section - 1 + it }
+                        }
+                    } else null
+                    Box(Modifier.weight(1f).fillMaxHeight().drawWithContent {
+                        drawContent()
+                        if (liveRow != null) {
+                            val y = ROW_HEIGHT.toPx() * liveRow
+                            drawLine(colors.accentCrimson, Offset(0f, y), Offset(size.width, y), 1.5.dp.toPx())
+                            drawCircle(colors.accentCrimson, 3.dp.toPx(), Offset(3.dp.toPx(), y))
+                        }
+                    }.drawBehind {
+                        val step = ROW_HEIGHT.toPx()
+                        for (row in 0..totalRows) {
+                            val y = row * step
+                            drawLine(grid, Offset(0f, y), Offset(size.width, y), 1f)
+                        }
+                        if (isMasses) drawLine(grid, Offset.Zero, Offset(0f, size.height), 1f)
+                    }) {
+                        // Keep individual semantic targets only when empty slots are actionable.
+                        if (memoEnabled) {
+                            Column(Modifier.fillMaxSize()) {
+                                repeat(totalRows) { row ->
+                                    Box(Modifier.fillMaxWidth().height(ROW_HEIGHT)
+                                        .clickable(onClickLabel = "第${row + 1}节添加备忘") {
+                                            onEmptySlotClick(day, row + 1)
+                                        })
+                                }
                             }
                         }
 
@@ -854,8 +783,6 @@ private fun WeekSchedulePage(
                         dayCourseLayouts.forEach { slotLayout ->
                             val course = slotLayout.course
                             val isConflict = slotLayout.laneCount > 1
-                            val laneWidth = columnWidth / slotLayout.laneCount
-                            val leftOffset = laneWidth * slotLayout.laneIndex
 
                             val startIdx = (course.startSection - 1).coerceIn(0, totalRows - 1)
                             val span = (course.endSection - course.startSection + 1).coerceAtLeast(1)
@@ -869,8 +796,19 @@ private fun WeekSchedulePage(
 
                             Box(
                                 modifier = Modifier
-                                    .width(laneWidth)
-                                    .offset(x = leftOffset, y = topOffset)
+                                    .layout { measurable, constraints ->
+                                        val lane = slotLayout.laneIndex
+                                        val count = slotLayout.laneCount
+                                        val left = constraints.maxWidth * lane / count
+                                        val right = constraints.maxWidth * (lane + 1) / count
+                                        val child = measurable.measure(constraints.copy(
+                                            minWidth = right - left, maxWidth = right - left
+                                        ))
+                                        layout(constraints.maxWidth, child.height) {
+                                            child.placeRelative(left, 0)
+                                        }
+                                    }
+                                    .offset(y = topOffset)
                                     .height(cardHeight)
                                     .padding(
                                         horizontal = if (isConflict) 1.dp else if (isFiveDayMode) 3.dp else 2.dp,
@@ -1210,11 +1148,7 @@ private fun MemoDetailDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("删除", color = colors.danger)
-                }
+                ConfirmRemoval(memo.title, if (memo.week == 0) "将移除每周重复的这条备忘。" else "删除后无法恢复这条备忘。", onDelete)
                 Button(
                     onClick = onEdit,
                     shape = metrics.buttonShape,
@@ -1411,6 +1345,8 @@ private fun MemoEditorDialog(
 private fun CourseDetailDialog(
     course: CourseEntity,
     conflictingCourses: List<CourseEntity>,
+    displayedWeek: Int,
+    onMove: () -> Unit,
     onSwitchCourse: (CourseEntity) -> Unit,
     timeSlots: List<TimeSlot>,
     memoEnabled: Boolean,
@@ -1469,7 +1405,7 @@ private fun CourseDetailDialog(
                                     .fillMaxWidth()
                                     .border(
                                         width = if (isCurrent) 1.dp else 0.6.dp,
-                                        color = if (isCurrent) colors.primary else colors.divider,
+                                        color = if (isCurrent) colors.primaryDeep else colors.divider,
                                         shape = metrics.smallCardShape
                                     )
                                     .clickable { onSwitchCourse(item) }
@@ -1484,7 +1420,7 @@ private fun CourseDetailDialog(
                                             text = item.name,
                                             fontSize = 13.sp,
                                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isCurrent) colors.primary else colors.textPrimary,
+                                            color = if (isCurrent) colors.primaryDeep else colors.textPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -1501,7 +1437,7 @@ private fun CourseDetailDialog(
                                             text = "当前",
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = colors.primary
+                                            color = colors.primaryDeep
                                         )
                                     }
                                 }
@@ -1509,6 +1445,10 @@ private fun CourseDetailDialog(
                         }
                     }
                     HorizontalDivider(color = colors.divider)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onMove) { Text("仅调第 $displayedWeek 周") }
+                    CopyLesson(course, clockRange)
                 }
                 DetailRow(Icons.Rounded.LocationOn, "教室", course.location.ifBlank { "未填写" })
                 DetailRow(Icons.Rounded.Person, "教师", course.teacher.ifBlank { "未填写" })
@@ -1629,11 +1569,7 @@ private fun CourseDetailDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("删除", color = colors.danger)
-                }
+                ConfirmRemoval(course.name, "将删除该课程记录的全部上课周次：" + course.formatWeeksSummary(), onDelete)
                 Button(
                     onClick = onEdit,
                     shape = metrics.buttonShape,
@@ -1655,7 +1591,7 @@ private fun CourseDetailDialog(
 private fun DetailRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String) {
     val colors = AppTheme.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = colors.primaryDeep, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text("$label：", fontSize = 13.sp, color = colors.textSecondary)
         Text(value, fontSize = 14.sp, color = colors.textPrimary, fontWeight = FontWeight.Medium)
@@ -1664,6 +1600,8 @@ private fun DetailRow(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
 
 @Composable
 private fun CourseEditorDialog(
+    moveWeek: Int?,
+    totalWeeks: Int,
     initial: CourseEntity?,
     maxSection: Int,
     onDismiss: () -> Unit,
@@ -1675,17 +1613,21 @@ private fun CourseEditorDialog(
     var teacher by remember { mutableStateOf(initial?.teacher.orEmpty()) }
     var location by remember { mutableStateOf(initial?.location.orEmpty()) }
     var dayOfWeek by remember { mutableIntStateOf(initial?.dayOfWeek ?: 1) }
-    var startSection by remember { mutableIntStateOf(initial?.startSection ?: 1) }
-    var endSection by remember { mutableIntStateOf(initial?.endSection ?: 2) }
-    var startWeek by remember { mutableStateOf((initial?.weekList()?.firstOrNull() ?: 1).toString()) }
-    var endWeek by remember { mutableStateOf((initial?.weekList()?.lastOrNull() ?: 16).toString()) }
+    var firstText by remember { mutableStateOf((initial?.startSection ?: 1).toString()) }
+    var lastText by remember { mutableStateOf((initial?.endSection ?: 2).toString()) }
+    val startSection = firstText.toIntOrNull() ?: 0
+    val endSection = lastText.toIntOrNull() ?: 0
+    val validTime = startSection in 1..maxSection && endSection in startSection..maxSection
+    var weeks by remember(initial, moveWeek) {
+        mutableStateOf(moveWeek?.let { setOf(it) } ?: initial?.weekList()?.toSet() ?: (1..totalWeeks).toSet())
+    }
     var colorIndex by remember { mutableIntStateOf(initial?.colorIndex ?: 0) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
         shape = metrics.dialogShape,
-        title = { Text(if (initial == null) "添加课程" else "编辑课程", fontWeight = FontWeight.Bold) },
+        title = { Text(if (moveWeek != null) "调整第 $moveWeek 周" else if (initial == null) "添加课程" else "编辑课程", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1738,43 +1680,53 @@ private fun CourseEditorDialog(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = startSection.toString(),
-                        onValueChange = {
-                            val v = it.toIntOrNull() ?: return@OutlinedTextField
-                            startSection = v.coerceIn(1, maxSection)
-                            if (endSection < startSection) endSection = startSection
-                        },
+                        value = firstText,
+                        onValueChange = { firstText = it.filter(Char::isDigit).take(2) },
+                        isError = startSection !in 1..maxSection,
                         label = { Text("开始节次") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
-                        value = endSection.toString(),
-                        onValueChange = {
-                            val v = it.toIntOrNull() ?: return@OutlinedTextField
-                            endSection = v.coerceIn(startSection, maxSection)
-                        },
+                        value = lastText,
+                        onValueChange = { lastText = it.filter(Char::isDigit).take(2) },
+                        isError = !validTime,
                         label = { Text("结束节次") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = startWeek,
-                        onValueChange = { startWeek = it.filter(Char::isDigit) },
-                        label = { Text("起始周") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = endWeek,
-                        onValueChange = { endWeek = it.filter(Char::isDigit) },
-                        label = { Text("结束周") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
+                if (!validTime) Text("请选择第 1 至 $maxSection 节，结束不能早于开始", color = colors.danger)
+                if (moveWeek != null) {
+                    Text("只修改第 $moveWeek 周，其他周次保持原样。时段备忘留在原位置。",
+                        color = colors.textSecondary, fontSize = 13.sp)
+                } else {
+                    Text("上课周次 · 已选 ${weeks.size} 周", color = colors.textPrimary)
+                    Row {
+                        listOf("全选", "单周", "双周", "清空").forEachIndexed { mode, label ->
+                            TextButton(onClick = {
+                                weeks = (1..totalWeeks).filter {
+                                    mode == 0 || mode == 1 && it % 2 == 1 || mode == 2 && it % 2 == 0
+                                }.toSet()
+                            }, modifier = Modifier.weight(1f)) { Text(label, fontSize = 12.sp) }
+                        }
+                    }
+                    (1..maxOf(totalWeeks, initial?.weekList()?.maxOrNull()?.coerceAtMost(60) ?: 0))
+                        .chunked(6).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                row.forEach { week ->
+                                    val active = week in weeks
+                                    Box(Modifier.weight(1f).height(40.dp).clip(metrics.smallCardShape)
+                                        .background(if (active) colors.primary else colors.background)
+                                        .clickable { weeks = if (active) weeks - week else weeks + week },
+                                        contentAlignment = Alignment.Center) {
+                                        Text(week.toString(), color = if (active) Color.White else colors.textPrimary)
+                                    }
+                                }
+                                repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
                 }
 
                 Text("卡片配色", fontSize = 12.sp, color = colors.textSecondary)
@@ -1799,10 +1751,8 @@ private fun CourseEditorDialog(
         },
         confirmButton = {
             Button(
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && weeks.isNotEmpty() && validTime,
                 onClick = {
-                    val sw = (startWeek.toIntOrNull() ?: 1).coerceIn(1, 24)
-                    val ew = (endWeek.toIntOrNull() ?: 16).coerceIn(sw, 24)
                     onConfirm(
                         CourseEntity(
                             id = initial?.id ?: 0L,
@@ -1812,7 +1762,9 @@ private fun CourseEditorDialog(
                             dayOfWeek = dayOfWeek,
                             startSection = startSection,
                             endSection = endSection,
-                            weeksCsv = (sw..ew).joinToString(","),
+                            weeksCsv = weeks.sorted().joinToString(","),
+                            credit = initial?.credit ?: 0f,
+                            note = initial?.note.orEmpty(),
                             colorIndex = colorIndex
                         )
                     )

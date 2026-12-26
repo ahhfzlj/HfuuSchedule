@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">合大课表</string>
+    <string name="widget_name">合大课表 · 下一堂课</string>
+    <string name="widget_refresh">刷新 ↻</string>
 </resources>

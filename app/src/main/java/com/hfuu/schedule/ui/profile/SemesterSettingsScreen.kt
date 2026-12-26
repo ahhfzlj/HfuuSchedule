@@ -1,5 +1,7 @@
 package com.hfuu.schedule.ui.profile
 
+import com.hfuu.schedule.ui.theme.pressFeedback
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -198,7 +200,7 @@ fun SemesterSettingsScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.CalendarToday,
                                         contentDescription = "选择日期",
-                                        tint = colors.primary,
+                                        tint = colors.primaryDeep,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -339,7 +341,7 @@ fun SemesterSettingsScreen(
                 TextButton(onClick = {
                     shortLabel = tempSelected
                     showShortLabelPicker = false
-                }) { Text("确定", color = colors.primary, fontWeight = FontWeight.SemiBold) }
+                }) { Text("确定", color = colors.primaryDeep, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showShortLabelPicker = false }) {
@@ -371,7 +373,7 @@ fun SemesterSettingsScreen(
                         fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.primary
+                        color = colors.primaryDeep
                     )
                 }
             },
@@ -399,7 +401,7 @@ fun SemesterSettingsScreen(
                 TextButton(onClick = {
                     semesterName = "$tempYear $tempTerm"
                     showFullSemesterPicker = false
-                }) { Text("确定", color = colors.primary, fontWeight = FontWeight.SemiBold) }
+                }) { Text("确定", color = colors.primaryDeep, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showFullSemesterPicker = false }) {
@@ -424,7 +426,7 @@ fun SemesterSettingsScreen(
                         startDateIso = picked.toString()
                     }
                     showStartDatePicker = false
-                }) { Text("确定", color = colors.primary) }
+                }) { Text("确定", color = colors.primaryDeep) }
             },
             dismissButton = {
                 TextButton(onClick = { showStartDatePicker = false }) { Text("取消", color = colors.textSecondary) }
@@ -458,7 +460,7 @@ private fun WheelSelectorField(
                 .clip(fieldShape)
                 .background(if (isMasses) colors.background else colors.surfaceSubtle.copy(alpha = 0.65f))
                 .border(1.dp, colors.border, fieldShape)
-                .clickable(onClick = onClick)
+                .pressFeedback(onClick)
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -474,14 +476,14 @@ private fun WheelSelectorField(
                 Text(
                     text = helper,
                     fontSize = 12.sp,
-                    color = colors.primary,
+                    color = colors.primaryDeep,
                     fontWeight = FontWeight.Medium
                 )
                 Spacer(Modifier.width(2.dp))
                 Icon(
                     imageVector = Icons.Rounded.UnfoldMore,
                     contentDescription = null,
-                    tint = colors.primary,
+                    tint = colors.primaryDeep,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -543,15 +545,15 @@ private fun WheelPicker(
                 .fillMaxWidth()
                 .height(itemHeight)
                 .clip(RoundedCornerShape(if (isMasses) 2.dp else 10.dp))
-                .background(if (isMasses) MassesCobaltLight.copy(alpha = 0.7f) else colors.primaryLight)
+                .background(colors.primaryLight)
         ) {
             HorizontalDivider(
-                color = colors.primary.copy(alpha = 0.35f),
+                color = colors.primaryDeep.copy(alpha = 0.35f),
                 thickness = 1.dp,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
             HorizontalDivider(
-                color = colors.primary.copy(alpha = 0.35f),
+                color = colors.primaryDeep.copy(alpha = 0.35f),
                 thickness = 1.dp,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
@@ -566,11 +568,12 @@ private fun WheelPicker(
             items(items.size) { index ->
                 val dist = abs(index - centeredIndex)
                 val isCenter = dist == 0
-                val itemAlpha = when (dist) {
+                val targetAlpha = when (dist) {
                     0 -> 1f
                     1 -> 0.55f
                     else -> 0.28f
                 }
+                val itemAlpha = animateFloatAsState(targetAlpha, label = "wheel focus").value
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -587,7 +590,7 @@ private fun WheelPicker(
                         fontFamily = if (useMonospace || isMasses) FontFamily.Monospace else FontFamily.Default,
                         fontSize = if (isCenter) 16.sp else 14.sp,
                         fontWeight = if (isCenter) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isCenter) colors.primary else colors.textPrimary,
+                        color = if (isCenter) colors.primaryDeep else colors.textPrimary,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.alpha(itemAlpha)
                     )

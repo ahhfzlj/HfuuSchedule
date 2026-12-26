@@ -153,11 +153,11 @@ val MassesAppColors = AppThemeColors(
 
 val DefaultAppMetrics = AppThemeMetrics(
     isMasses = false,
-    cardRadius = 16.dp,
-    smallCardRadius = 12.dp,
-    buttonRadius = 12.dp,
+    cardRadius = 20.dp,
+    smallCardRadius = 14.dp,
+    buttonRadius = 15.dp,
     pillRadius = 20.dp,
-    dialogRadius = 20.dp,
+    dialogRadius = 26.dp,
     courseRadius = 10.dp,
     cardBorderWidth = 0.dp
 )
@@ -198,3 +198,27 @@ object AppTheme {
         @ReadOnlyComposable
         get() = LocalUiStyle.current == AppUiStyle.MASSES_TRAVELS
 }
+
+internal fun AppThemeColors.night(): AppThemeColors {
+    val base = Color(0xFF10151E)
+    val panel = Color(0xFF192231)
+    val text = Color(0xFFF0F4FC)
+    val accent = if (this == MassesAppColors) Color(0xFFB3BDFF) else Color(0xFF94C8FF)
+    return copy(
+        background = base, surface = panel, surfaceSubtle = Color(0xFF222D3D),
+        primary = Color(0xFF335BBF), primaryDeep = accent, primaryLight = Color(0xFF253A59),
+        accentCrimson = Color(0xFFFF91AA), accentCrimsonBg = Color(0xFF462433),
+        textPrimary = text, textSecondary = Color(0xFFC0CCDF), textTertiary = Color(0xFFA0B0C9),
+        ink = text, divider = Color(0xFF334055), border = Color(0xFF465772), borderAccent = accent,
+        chipBg = Color(0xFF28354B), segmentedBg = Color(0xFF2A3749),
+        danger = Color(0xFFFF98A4), dangerBg = Color(0xFF482434),
+        success = Color(0xFF74E1B0), successBg = Color(0xFF133B34),
+        memoBg = Color(0xFF382E21), memoText = Color(0xFFFFDC9A),
+        coursePalettes = coursePalettes.map {
+            CoursePalette(androidx.compose.ui.graphics.lerp(panel, it.accent, .32f),
+                androidx.compose.ui.graphics.lerp(it.accent, Color.White, .48f), text)
+        }
+    )
+}
+internal val NightDefault = DefaultAppColors.night()
+internal val NightMasses = MassesAppColors.night()

@@ -1,5 +1,7 @@
 package com.hfuu.schedule.ui.study
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -79,10 +81,13 @@ fun ChaoxingLoginScreen(
                 .padding(padding)
         ) {
             if (progress in 1..99) {
+                val loadFraction = animateFloatAsState(
+                    progress.coerceIn(0, 100) / 100f, tween(120), label = "page load"
+                )
                 LinearProgressIndicator(
-                    progress = { progress / 100f },
+                    progress = { loadFraction.value },
                     modifier = Modifier.fillMaxWidth().height(2.dp),
-                    color = colors.primary
+                    color = colors.primaryDeep
                 )
             }
 

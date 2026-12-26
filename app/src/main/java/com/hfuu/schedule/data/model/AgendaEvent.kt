@@ -43,6 +43,7 @@ enum class AgendaTag(
     }
 }
 
+@kotlinx.serialization.Serializable
 @Entity(tableName = "agenda_events")
 data class AgendaEventEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,

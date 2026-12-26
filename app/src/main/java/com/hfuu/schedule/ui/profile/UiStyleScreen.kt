@@ -1,5 +1,9 @@
 package com.hfuu.schedule.ui.profile
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -100,7 +104,7 @@ fun UiStyleScreen(
                                     text = "INTERFACE // STYLE",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
-                                    color = MassesCobalt
+                                    color = AppTheme.colors.primaryDeep
                                 )
                             }
                         }
@@ -154,7 +158,7 @@ fun UiStyleScreen(
                                 text = "THE MASSES' TRAVELS // VISUAL PROTOCOL",
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.sp,
-                                color = MassesCobalt,
+                                color = AppTheme.colors.primaryDeep,
                                 letterSpacing = 1.sp
                             )
                             Spacer(Modifier.height(2.dp))
@@ -220,7 +224,7 @@ fun UiStyleScreen(
                                 text = if (isMasses) "ACTIVE: ${activeStyle.englishTitle}" else activeStyle.displayName,
                                 fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
                                 fontSize = 11.sp,
-                                color = colors.primary,
+                                color = colors.primaryDeep,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -343,8 +347,12 @@ private fun UiStyleOptionCard(
             .fillMaxWidth()
             .clip(metrics.cardShape)
             .background(colors.surface.copy(alpha = if (isMasses) 0.96f else 1f))
-            .border(borderWidth, borderColor, metrics.cardShape)
-            .clickable(onClick = onSelect)
+            .border(
+                animateDpAsState(borderWidth, label = "style stroke").value,
+                animateColorAsState(borderColor, label = "style tint").value,
+                metrics.cardShape
+            )
+            .selectable(selected, role = Role.RadioButton, onClick = onSelect)
             .padding(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -372,7 +380,7 @@ private fun UiStyleOptionCard(
                             fontFamily = if (isMassesCard) FontFamily.Serif else FontFamily.Monospace,
                             fontSize = 10.5.sp,
                             letterSpacing = 1.sp,
-                            color = if (isMassesCard) MassesCobalt else colors.textTertiary
+                            color = if (isMassesCard) AppTheme.colors.primaryDeep else colors.textTertiary
                         )
                     }
                     Spacer(Modifier.height(2.dp))
@@ -415,7 +423,7 @@ private fun UiStyleOptionCard(
                             .background(if (isMasses) MassesCobaltLight else colors.chipBg)
                             .border(
                                 width = if (isMasses) 1.dp else 0.dp,
-                                color = if (isMasses) MassesCobalt.copy(alpha = 0.45f) else Color.Transparent,
+                                color = if (isMasses) AppTheme.colors.primaryDeep.copy(alpha = 0.45f) else Color.Transparent,
                                 shape = if (isMasses) RoundedCornerShape(2.dp) else RoundedCornerShape(14.dp)
                             )
                             .padding(horizontal = 10.dp, vertical = 5.dp)
@@ -424,7 +432,7 @@ private fun UiStyleOptionCard(
                             text = "切换",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isMasses) MassesCobalt else colors.textPrimary
+                            color = if (isMasses) AppTheme.colors.primaryDeep else colors.textPrimary
                         )
                     }
                 }
@@ -473,7 +481,7 @@ private fun UiStyleOptionCard(
                     text = indexTag,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 9.5.sp,
-                    color = if (isMassesCard) MassesSlate else colors.textTertiary
+                    color = if (isMassesCard) AppTheme.colors.textSecondary else colors.textTertiary
                 )
             }
         }

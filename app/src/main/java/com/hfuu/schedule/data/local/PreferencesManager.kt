@@ -1,5 +1,7 @@
 package com.hfuu.schedule.data.local
 
+import com.hfuu.schedule.data.model.Personal
+import com.hfuu.schedule.data.model.Archive
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -83,6 +85,36 @@ class PreferencesManager(private val context: Context) {
         prefs[KEY_START_IN_AGENDA] ?: false
     }
 
+    private val personalKey = stringPreferencesKey("personal_v1")
+    val personalFlow = context.appDataStore.data.map { p ->
+        p[personalKey]?.let { json.decodeFromString<Personal>(it) } ?: Personal()
+    }
+
+    suspend fun savePersonal(value: Personal) {
+        context.appDataStore.edit { it[personalKey] = json.encodeToString(value) }
+    }
+
+    suspend fun restoreSettings(a: Archive) {
+        context.appDataStore.edit {
+            it[KEY_TIME_SLOTS] = json.encodeToString(a.slots)
+            it[KEY_SEMESTER_CONFIG] = json.encodeToString(a.semester)
+            it[KEY_USER_PROFILE] = json.encodeToString(a.profile)
+            it[KEY_UI_STYLE] = a.style
+            it[KEY_HIDE_WEEKENDS] = a.hideWeekends
+            it[KEY_MEMO_ENABLED] = a.memoEnabled
+            it[KEY_START_IN_AGENDA] = a.startAgenda
+            it[KEY_COURSES_INITIALIZED] = true
+            it[personalKey] = json.encodeToString(a.personal)
+        }
+        quickPrefs.edit().putBoolean("start_in_agenda", a.startAgenda).apply()
+    }
+
+    val coursesInitialized = context.appDataStore.data.map { it[KEY_COURSES_INITIALIZED] == true }
+
+    suspend fun markCoursesInitialized() {
+        context.appDataStore.edit { it[KEY_COURSES_INITIALIZED] = true }
+    }
+
     fun getStartInAgendaSync(): Boolean = quickPrefs.getBoolean("start_in_agenda", false)
 
     suspend fun setHideWeekends(hide: Boolean) {
@@ -104,10 +136,10 @@ class PreferencesManager(private val context: Context) {
     }
 
     suspend fun setStartInAgenda(enabled: Boolean) {
-        quickPrefs.edit().putBoolean("start_in_agenda", enabled).apply()
         context.appDataStore.edit { prefs ->
             prefs[KEY_START_IN_AGENDA] = enabled
         }
+        quickPrefs.edit().putBoolean("start_in_agenda", enabled).apply()
     }
 
     suspend fun saveTimeSlots(slots: List<TimeSlot>) {
@@ -143,6 +175,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     companion object {
+        private val KEY_COURSES_INITIALIZED = booleanPreferencesKey("courses_initialized")
         private val KEY_TIME_SLOTS = stringPreferencesKey("time_slots_json")
         private val KEY_USER_PROFILE = stringPreferencesKey("user_profile_json")
         private val KEY_SEMESTER_CONFIG = stringPreferencesKey("semester_config_json")

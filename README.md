@@ -1,36 +1,50 @@
-# 合大课表 (HfuuSchedule)
+# 合大课表 · HfuuSchedule
 
-参照开源项目 **ShiGuangSchedule（拾光课程表）** 的现代化架构，并融合 **明日方舟《众生行迹》(The Masses' Travels)** 平面图录视觉美学，专为**合肥大学**学生打造的 Android 课程表、学习通待办与日程提醒应用。
+为合肥大学学生设计的 Android 课表。导入教务课程后，可以查下一堂课、单独调整某一周、管理日程和学习通任务。
 
-## 核心功能
+**[下载 2.0.0 Fluid 安装包](https://github.com/ahhfzlj/HfuuSchedule/releases/download/v2.0.0/HfuuSchedule-2.0.0-Fluid.apk)** · [本版变更及校验信息](CHANGELOG.md) · [历史版本](https://github.com/ahhfzlj/HfuuSchedule/releases)
 
-1. **课表与合肥大学教务处一键导入**
-   - 内置合肥大学常规作息时间（1-10 节及晚间扩展节次），支持左右滑动切周、5 天/7 天模式切换、课表备忘录与手动增删改课程。
-   - 内置 WebView + JS 注入解析引擎（`app/src/main/assets/hfuu_jwxt_parser.js`），登录合肥大学教务系统后点击「一键解析并导入当前页课表」，自动识别课表并同步至本地。
-2. **接入超星学习通（作业 / 考试 / 签到）**
-   - 支持 WebView 登录授权并将 Cookie 通过 Android Keystore (`AES256-GCM`) 加密保存在本机。
-   - 自动汇总待交作业、考试安排与进行中的签到，支持按类型筛选、按紧急度/课程排序以及一键唤起学习通 App。
-3. **「日程」管理与系统响铃提醒**
-   - 独立「日程」页面，支持自定义标题、位置、全天/精确时段、重复规则（永不/每天/每周/每月/每年）、彩色分类标签、实时倒计时显示与备注。
-   - 自动联动展示当日课程，支持设置提前提醒并通过 Android `AlarmManager` + 高优先级通知渠道触发系统提示音、横幅弹窗与震动。
-   - 支持在「我的」中开启 **启动时直接进入日程**。
-4. **双套 UI 自由切换（拾光极简 / 明日方舟·众生行迹）**
-   - **拾光极简**：柔和圆角与低饱和度色板，轻盈清爽。
-   - **众生行迹 (`THE MASSES' TRAVELS`)**：参考 [Funkierry/the-masses-travels](https://github.com/Funkierry/the-masses-travels) 平面图录风格，采用温润纸面底色、钴蓝/炭墨/绯红配色、竖屏海报蓝图背景板、手绘过冲圆环、套印双线角标与顶栏小苹果能天使挂件。
-5. **自定义作息、滚轮学期设置与本地加密隐私保护**
-   - 上课时间支持逐节调整、增删节次与一键恢复合大默认作息。
-   - 学期简称与完整学期名均支持丝滑滚轮滑动选择，默认 18 周并支持 ±7 天微调开学周次。
-   - 所有账号凭证与本地数据均保存在设备本地，不经过任何第三方服务器。
+支持 Android 8.0 及以上。发布附件为关闭调试开关的个人体验包，使用本地 Android Debug 证书签名。自行编译的版本可能签名不同，卸载旧版前请先备份。
 
-## 技术栈
+## 第一次使用
 
-- **语言**：Kotlin 2.0 + Coroutines / Flow
-- **UI**：Jetpack Compose + Material 3 + Navigation Compose
-- **本地存储**：Room Database + DataStore Preferences + AndroidX Security Crypto (`EncryptedSharedPreferences`)
-- **网络与解析**：OkHttp + Jsoup + kotlinx.serialization + WebView JS Bridge
+1. 在「我的」设置学期起始日、总周数和上课时间。首次打开可能显示演示数据。
+2. 在课表顶栏点教务导入，登录并打开课表页，解析当前页。**重新全量导入会替换课程，也会覆盖手动调课。**
+3. 按需在「我的」开启上课提醒、添加桌面组件，或选择启动时直接进入日程。学习通可单独连接。
 
-## 构建与运行
+## 功能与入口
 
-1. 使用 **Android Studio Ladybug (2024.2) 或更高版本** 打开项目根目录。
-2. 等待 Gradle Sync 完成（已配置阿里云镜像与腾讯云 Gradle 分发源以加速国内下载）。
-3. 连接 Android 8.0+ 真机或模拟器，点击 **Run (`app`)** 即可编译安装。
+| 入口 | 可以做什么 |
+| --- | --- |
+| 课表 → 周次 | 横滑切周，查看每周日期和课程数，按课程、教师、教室组合查找，回到本周 |
+| 课表 → 日期 | 查看全天安排、冲突课程及连续空节，复制当天课表。空节只扣除课程 |
+| 课表 → 课程 | 查看教师、教室和时间，复制信息，编辑周次、仅调指定周或删除。冲突课程并排显示 |
+| 课表 → 备忘 | 开启后点课程或空白时段添加备忘，支持单周、每周重复及完成标记。调课后时段备忘保留在原位置 |
+| 日程 | 横拖选日、跨月跳转，查看课程和日程标记，按分类添加，设置全天、重复、倒计时及提前提醒 |
+| 学习 | 查看学习通作业、考试和签到，搜索任务或课程，按类型、完成状态、未来 12 小时截止筛选，按紧急度或课程排序 |
+| 我的 → 学期统计 | 查看整学期上课时长、第一节有课的天数、全天无课天数及各星期空节比例，重叠节次只计一次 |
+| 我的 → 外观 | 在拾光极简与众生行迹两套风格下选择浅色、深色或跟随系统。课表可切换五天与七天 |
+| 我的 → 桌面小组件 | 查看当前或下一堂课、教室和冲突。若桌面不支持应用内添加，可长按桌面手动添加。右上角可刷新 |
+
+## 提醒与数据
+
+- 课表显示当前节次、时间线和下一堂课。上课提醒默认关闭，可设置提前量，并按教学楼关键词额外提前。开启前请核实课程来源，演示课也会触发提醒。
+- 请允许通知。系统省电策略和精确闹钟权限可能影响提醒及时性，桌面组件也可能延迟更新。
+- 「导出日历」生成整学期 ICS 快照，包含周末、单双周、教师和教室。后续调课不会自动同步，重复导入可能产生重复事件。
+- 「备份恢复」生成**明文 JSON**，包含姓名、学号、课程、作息、任务、日程、备忘与偏好。请保存在私人位置，切勿上传到公开仓库或 Issue。密码、登录凭证、任务跳转链接不导出。
+- 恢复前会检查文件并预览条数，确认后替换本机数据与设置，保留设备上的登录状态。换机后需重新登录相关服务并授权通知。
+- 课表和日程保存在本机。教务导入和学习通同步会连接对应服务，登录凭证通过 Android 加密存储保护。
+
+## 构建与验证
+
+项目采用 Kotlin、Jetpack Compose、Material 3、Navigation Compose、Room、DataStore、Coroutines / Flow、OkHttp、Jsoup 和 kotlinx.serialization。可使用 Android Studio 打开根目录，或配置 Android SDK 35、JDK 17 及以上与 Gradle 8.9 后执行以下命令。
+
+```sh
+gradle :app:testPreviewUnitTest :app:lintVitalPreview :app:assemblePreview
+```
+
+安装包位于 `app/build/outputs/apk/preview/app-preview.apk`。测试覆盖导航、开关、配色、周次、课时、截止边界、备份与日历格式。真机可使用 [Measure-UiFrames.ps1](tools/Measure-UiFrames.ps1) 通过 ADB 采集帧时间。
+
+## 设计参考
+
+[众生行迹](https://github.com/Funkierry/the-masses-travels) · [Lucian UX/UI #039](https://lucianlabs.dev/uxui-prompt/#039) · [Apple 动效设计](https://developer.apple.com/videos/play/wwdc2023/10158/) · [Compose 手势示例](https://developer.android.com/develop/ui/compose/animation/advanced)

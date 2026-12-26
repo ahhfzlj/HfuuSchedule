@@ -101,7 +101,7 @@ fun TimeTableSettingsScreen(
                                 viewModel.resetDefaultTimeSlots()
                             }
                         ) {
-                            Icon(Icons.Rounded.RestartAlt, contentDescription = "恢复合大默认作息", tint = colors.primary)
+                            Icon(Icons.Rounded.RestartAlt, contentDescription = "恢复合大默认作息", tint = colors.primaryDeep)
                         }
                     }
                 )
@@ -187,6 +187,7 @@ fun TimeTableSettingsScreen(
                 ) {
                     itemsIndexed(editableSlots, key = { _, item -> item.section }) { index, slot ->
                         ThemedCard(
+                            modifier = Modifier.animateItem(),
                             accentColor = if (isMasses) MassesCobalt else null,
                             onClick = { editingIndex = index }
                         ) {
@@ -207,7 +208,7 @@ fun TimeTableSettingsScreen(
                                             fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = colors.primary,
+                                            color = colors.primaryDeep,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }
@@ -317,7 +318,7 @@ private fun TimeSlotEditDialog(
             TextButton(
                 enabled = isValid,
                 onClick = { onConfirm(start.trim(), end.trim()) }
-            ) { Text("确定", color = colors.primary, fontWeight = FontWeight.SemiBold) }
+            ) { Text("确定", color = colors.primaryDeep, fontWeight = FontWeight.SemiBold) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }

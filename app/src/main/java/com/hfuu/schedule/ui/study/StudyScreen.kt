@@ -1,5 +1,27 @@
 package com.hfuu.schedule.ui.study
 
+import com.hfuu.schedule.ui.theme.QuickSearch
+import com.hfuu.schedule.ui.theme.matchesWords
+import androidx.compose.runtime.produceState
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.hfuu.schedule.ui.theme.SlidingTabs
+import com.hfuu.schedule.ui.theme.PageSpring
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -26,7 +48,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -35,7 +56,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +90,11 @@ import com.hfuu.schedule.ui.theme.ThemedCard
 import com.hfuu.schedule.ui.theme.TopBarMascot
 import com.hfuu.schedule.ui.viewmodel.MainViewModel
 
+private enum class StudyTab(val title: String, val code: String) {
+    TASKS("学习通", "CHAOXING"),
+    EXAMS("考试", "EXAMS")
+}
+
 @Composable
 fun StudyScreen(
     viewModel: MainViewModel,
@@ -81,13 +109,18 @@ fun StudyScreen(
     val metrics = AppTheme.metrics
     val isMasses = metrics.isMasses
 
-    var topTabIndex by remember { mutableIntStateOf(0) }
-    var filterType by remember { mutableStateOf<StudyTaskType?>(null) }
-    var sortByCourse by remember { mutableStateOf(false) }
-    var showAllTasks by remember { mutableStateOf(false) }
-
-    val topTabs = listOf("学习通", "考试")
-    val topTabCodes = listOf("CHAOXING", "EXAMS")
+    val pager = rememberPagerState { StudyTab.entries.size }
+    val scope = rememberCoroutineScope()
+    var filterType by rememberSaveable { mutableStateOf<StudyTaskType?>(null) }
+    var sortByCourse by rememberSaveable { mutableStateOf(false) }
+    val now by produceState(System.currentTimeMillis(), tasks) {
+        while (true) {
+            val time = System.currentTimeMillis()
+            value = time
+            kotlinx.coroutines.delay(nextClockTick(tasks, time))
+        }
+    }
+    var showAllTasks by rememberSaveable { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -115,30 +148,7 @@ fun StudyScreen(
                         TopBarMascot(size = 36.dp, onQuote = { viewModel.postToast(it) })
                     },
                     trailing = {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(colors.surface)
-                                .border(1.dp, MassesCobalt.copy(alpha = 0.55f), RoundedCornerShape(2.dp))
-                                .clickable(enabled = !isSyncing) { viewModel.syncChaoxingTasks() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isSyncing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MassesCobalt
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "刷新",
-                                    tint = MassesCobalt,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
+                        SyncButton(isSyncing, viewModel::syncChaoxingTasks)
                     }
                 )
             } else {
@@ -149,140 +159,57 @@ fun StudyScreen(
                 ) {
                     Text(
                         text = "学习",
-                        fontSize = 30.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.textPrimary
                     )
-                    IconButton(onClick = { viewModel.syncChaoxingTasks() }) {
-                        if (isSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.primary
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "刷新",
-                                tint = colors.textSecondary
-                            )
-                        }
-                    }
+                    SyncButton(isSyncing, viewModel::syncChaoxingTasks)
                 }
             }
 
             Spacer(Modifier.height(10.dp))
 
-            // 顶部分段控制器：学习通 | 考试
-            if (isMasses) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.surface)
-                        .border(1.dp, MassesInk.copy(alpha = 0.28f), RoundedCornerShape(2.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    topTabs.forEachIndexed { index, label ->
-                        val selected = topTabIndex == index
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(1.dp))
-                                .background(if (selected) MassesInk else Color.Transparent)
-                                .clickable { topTabIndex = index }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (selected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(5.dp)
-                                            .background(MassesCobalt)
-                                    )
-                                }
-                                Text(
-                                    text = label,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) Color.White else colors.textSecondary
-                                )
-                                Text(
-                                    text = topTabCodes[index],
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 9.sp,
-                                    color = if (selected) MassesCobaltLight else colors.textTertiary
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.segmentedBg)
-                        .padding(3.dp)
-                ) {
-                    topTabs.forEachIndexed { index, label ->
-                        val selected = topTabIndex == index
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) colors.surface else Color.Transparent)
-                                .clickable { topTabIndex = index }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 14.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) colors.textPrimary else colors.textSecondary
-                            )
-                        }
-                    }
-                }
+            SlidingTabs(
+                StudyTab.entries.map { if (isMasses) "${it.title}  ${it.code}" else it.title },
+                pager.currentPage, pager
+            ) { target ->
+                scope.launch { pager.animateScrollToPage(target, animationSpec = PageSpring) }
             }
 
             Spacer(Modifier.height(14.dp))
-
-            when (topTabIndex) {
-                0 -> ChaoxingTabContent(
-                    tasks = tasks,
-                    courseCount = accountState.chaoxingCourseCount.takeIf { it > 0 } ?: 12,
-                    lastSyncMillis = accountState.chaoxingLastSyncMillis,
-                    isConnected = accountState.chaoxingConnected,
-                    isSyncing = isSyncing,
-                    filterType = filterType,
-                    onFilterChange = { filterType = it },
-                    sortByCourse = sortByCourse,
-                    onSortChange = { sortByCourse = it },
-                    showAllTasks = showAllTasks,
-                    onToggleShowAll = { showAllTasks = !showAllTasks },
-                    onTaskClick = { task -> viewModel.toggleTaskCompleted(task) },
-                    onRecheck = { viewModel.syncChaoxingTasks() },
-                    onOpenChaoxingApp = { openChaoxingOrLogin(context, onOpenChaoxingLogin) },
-                    onDisconnectOrConnect = {
-                        if (accountState.chaoxingConnected) {
-                            viewModel.disconnectChaoxing()
-                        } else {
-                            onOpenChaoxingLogin()
+            HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+                when (StudyTab.entries[page]) {
+                    StudyTab.TASKS -> ChaoxingTabContent(
+                        now = now,
+                        tasks = tasks,
+                        courseCount = accountState.chaoxingCourseCount,
+                        lastSyncMillis = accountState.chaoxingLastSyncMillis,
+                        isConnected = accountState.chaoxingConnected,
+                        isSyncing = isSyncing,
+                        filterType = filterType,
+                        onFilterChange = { filterType = it },
+                        sortByCourse = sortByCourse,
+                        onSortChange = { sortByCourse = it },
+                        showAllTasks = showAllTasks,
+                        onToggleShowAll = { showAllTasks = !showAllTasks },
+                        onTaskClick = { task -> viewModel.toggleTaskCompleted(task) },
+                        onRecheck = { viewModel.syncChaoxingTasks() },
+                        onOpenChaoxingApp = { openChaoxingOrLogin(context, onOpenChaoxingLogin) },
+                        onDisconnectOrConnect = {
+                            if (accountState.chaoxingConnected) {
+                                viewModel.disconnectChaoxing()
+                            } else {
+                                onOpenChaoxingLogin()
+                            }
                         }
-                    }
-                )
-                1 -> ExamListContent(
-                    chaoxingExams = tasks.filter { it.taskType() == StudyTaskType.EXAM },
-                    isConnected = accountState.chaoxingConnected,
-                    onExamClick = { viewModel.toggleTaskCompleted(it) }
-                )
+                    )
+                    StudyTab.EXAMS -> ExamListContent(
+                        now = now,
+                        chaoxingExams = tasks.filter { it.taskType() == StudyTaskType.EXAM },
+                        isConnected = accountState.chaoxingConnected,
+                        onExamClick = { viewModel.toggleTaskCompleted(it) }
+                    )
+                }
             }
         }
     }
@@ -290,6 +217,7 @@ fun StudyScreen(
 
 @Composable
 private fun ChaoxingTabContent(
+    now: Long,
     tasks: List<StudyTaskEntity>,
     courseCount: Int,
     lastSyncMillis: Long,
@@ -310,13 +238,20 @@ private fun ChaoxingTabContent(
     val metrics = AppTheme.metrics
     val isMasses = metrics.isMasses
 
-    val activePendingCount = tasks.count { !it.isCompleted }
-    val hwCount = tasks.count { it.taskType() == StudyTaskType.HOMEWORK }
-    val examCount = tasks.count { it.taskType() == StudyTaskType.EXAM }
-    val signCount = tasks.count { it.taskType() == StudyTaskType.SIGN_IN }
+    val stats = remember(tasks) { taskStats(tasks) }
+    val activePendingCount = stats.total - stats.done
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var scope by rememberSaveable { mutableStateOf(TaskScope.ALL) }
+    val pool = remember(tasks, query, scope, now) {
+        matchingTasks(tasks, query, scope, now)
+    }
+    val hwCount = pool.count { it.taskType() == StudyTaskType.HOMEWORK }
+    val examCount = pool.count { it.taskType() == StudyTaskType.EXAM }
+    val signCount = pool.count { it.taskType() == StudyTaskType.SIGN_IN }
 
-    val filtered = remember(tasks, filterType, sortByCourse) {
-        val base = if (filterType == null) tasks else tasks.filter { it.taskType() == filterType }
+    val filtered = remember(pool, filterType, sortByCourse) {
+        val base = if (filterType == null) pool else pool.filter { it.taskType() == filterType }
         if (sortByCourse) {
             base.sortedWith(compareBy<StudyTaskEntity> { it.isCompleted }.thenBy { it.courseName }.thenBy { it.sortKeyMillis() })
         } else {
@@ -340,7 +275,7 @@ private fun ChaoxingTabContent(
             ) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        text = "$activePendingCount 条要交",
+                        text = "$activePendingCount 项待办",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.textPrimary
@@ -351,16 +286,16 @@ private fun ChaoxingTabContent(
                             text = "/ PENDING",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
-                            color = if (activePendingCount > 0) MassesCrimson else MassesCobalt,
+                            color = if (activePendingCount > 0) AppTheme.colors.accentCrimson else AppTheme.colors.primaryDeep,
                             modifier = Modifier.padding(bottom = 2.dp)
                         )
                     }
                 }
                 Text(
                     text = if (isMasses) {
-                        "${formatRelativeMinutes(lastSyncMillis)} // ${courseCount}C"
+                        "${formatRelativeMinutes(lastSyncMillis, now)} // ${courseCount}C"
                     } else {
-                        "${formatRelativeMinutes(lastSyncMillis)} · 共 $courseCount 门课"
+                        "${formatRelativeMinutes(lastSyncMillis, now)} · 共 $courseCount 门课"
                     },
                     fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
                     fontSize = if (isMasses) 11.sp else 12.sp,
@@ -369,12 +304,59 @@ private fun ChaoxingTabContent(
             }
         }
 
+        if (stats.total > 0) {
+            item(key = "completion") {
+                val fraction = animateFloatAsState(stats.fraction, PageSpring, label = "task progress")
+                Column(Modifier.fillMaxWidth().clip(AppTheme.metrics.cardShape)
+                    .background(colors.surface).padding(16.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (stats.demo) "任务进度 · 演示数据" else "任务进度",
+                            color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("已完成 ${stats.done} / ${stats.total}", color = colors.primaryDeep, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { fraction.value.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(AppTheme.metrics.pillShape),
+                        color = if (stats.done == stats.total) colors.success else colors.primaryDeep,
+                        trackColor = colors.segmentedBg
+                    )
+                }
+            }
+        }
+
+        item(key = "focus") {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        searching = !searching
+                        if (!searching) query = ""
+                    }) {
+                        Icon(Icons.Rounded.Search, if (searching) "关闭搜索" else "搜索任务",
+                            tint = if (searching) colors.primaryDeep else colors.textSecondary)
+                    }
+                    Box(Modifier.weight(1f)) {
+                        SlidingTabs(TaskScope.entries.map { it.label }, scope.ordinal) {
+                            scope = TaskScope.entries[it]
+                        }
+                    }
+                }
+                if (scope == TaskScope.URGENT) {
+                    Text("仅显示未来 12 小时内截止的未完成任务", color = colors.textSecondary,
+                        fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
+                }
+                AnimatedVisibility(visible = searching) {
+                    QuickSearch(query, "搜索任务、课程名") { query = it }
+                }
+            }
+        }
+
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().selectableGroup().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterPill("全部", tasks.size, filterType == null) { onFilterChange(null) }
+                FilterPill("全部类型", pool.size, filterType == null) { onFilterChange(null) }
                 FilterPill("作业", hwCount, filterType == StudyTaskType.HOMEWORK) { onFilterChange(StudyTaskType.HOMEWORK) }
                 FilterPill("考试", examCount, filterType == StudyTaskType.EXAM) { onFilterChange(StudyTaskType.EXAM) }
                 FilterPill("签到", signCount, filterType == StudyTaskType.SIGN_IN) { onFilterChange(StudyTaskType.SIGN_IN) }
@@ -382,19 +364,8 @@ private fun ChaoxingTabContent(
         }
 
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(if (isMasses) 2.dp else 10.dp))
-                    .background(if (isMasses) colors.surface else colors.segmentedBg)
-                    .then(
-                        if (isMasses) Modifier.border(1.dp, colors.border, RoundedCornerShape(2.dp))
-                        else Modifier
-                    )
-                    .padding(3.dp)
-            ) {
-                SortSegment("按紧急度", !sortByCourse, Modifier.weight(1f)) { onSortChange(false) }
-                SortSegment("按课程", sortByCourse, Modifier.weight(1f)) { onSortChange(true) }
+            SlidingTabs(listOf("按紧急度", "按课程"), if (sortByCourse) 1 else 0) {
+                onSortChange(it == 1)
             }
         }
 
@@ -408,7 +379,13 @@ private fun ChaoxingTabContent(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (isConnected) "当前没有待交作业、考试或进行中的签到" else "尚未连接学习通账号，点击右下角「连接」登录",
+                            text = when {
+                                query.isNotBlank() || filterType != null -> "没有匹配的任务，试试其他关键词或类型"
+                                scope == TaskScope.URGENT -> "未来 12 小时内没有即将截止的任务"
+                                scope == TaskScope.OPEN -> "暂无未完成任务"
+                                isConnected -> "当前没有作业、考试或签到"
+                                else -> "连接学习通后查看任务"
+                            },
                             fontSize = 13.sp,
                             color = colors.textSecondary
                         )
@@ -417,7 +394,7 @@ private fun ChaoxingTabContent(
             }
         } else {
             items(displayed, key = { it.id }) { task ->
-                StudyTaskCard(task = task, onClick = { onTaskClick(task) })
+                Box(Modifier.animateItem()) { StudyTaskCard(now = now, task = task, onClick = { onTaskClick(task) }) }
             }
         }
 
@@ -437,7 +414,7 @@ private fun ChaoxingTabContent(
                         },
                         fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
                         fontSize = if (isMasses) 12.sp else 13.sp,
-                        color = colors.primary,
+                        color = colors.primaryDeep,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
                             .clickable { onToggleShowAll() }
@@ -485,7 +462,7 @@ private fun ChaoxingTabContent(
                             text = "打开学习通",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MassesInk
+                            color = AppTheme.colors.textPrimary
                         )
                     }
                 } else {
@@ -511,7 +488,7 @@ private fun ChaoxingTabContent(
                         text = if (isConnected) "断开" else "连接",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
-                        color = if (isConnected) colors.danger else colors.primary
+                        color = if (isConnected) colors.danger else colors.primaryDeep
                     )
                 }
             }
@@ -527,7 +504,7 @@ private fun FilterPill(label: String, count: Int, selected: Boolean, onClick: ()
 
     val bg = when {
         selected && isMasses -> MassesCobalt
-        selected -> Color(0xFFDDE0E6)
+        selected -> colors.primaryLight
         else -> colors.surface
     }
     val borderColor = when {
@@ -550,69 +527,38 @@ private fun FilterPill(label: String, count: Int, selected: Boolean, onClick: ()
     Row(
         modifier = Modifier
             .clip(metrics.pillShape)
-            .background(bg)
+            .background(animateColorAsState(bg, tween(170), label = "filter fill").value)
             .border(
-                width = if (selected && !isMasses) 0.dp else 0.9.dp,
-                color = borderColor,
+                width = 0.9.dp,
+                color = animateColorAsState(borderColor, tween(170), label = "filter border").value,
                 shape = metrics.pillShape
             )
-            .clickable(onClick = onClick)
+            .selectable(selected, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
             fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = labelColor
+            fontWeight = FontWeight.Medium,
+            color = animateColorAsState(labelColor, tween(170), label = "filter text").value
         )
         Spacer(Modifier.width(4.dp))
         Text(
             text = "$count",
             fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
             fontSize = 11.5.sp,
-            color = countColor
+            color = animateColorAsState(countColor, tween(170), label = "filter number").value
         )
     }
 }
 
 @Composable
-private fun SortSegment(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val colors = AppTheme.colors
-    val isMasses = AppTheme.isMasses
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(if (isMasses) 1.dp else 8.dp))
-            .background(
-                when {
-                    selected && isMasses -> MassesCobaltLight
-                    selected -> colors.surface
-                    else -> Color.Transparent
-                }
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 7.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = when {
-                selected && isMasses -> MassesCobalt
-                selected -> colors.textPrimary
-                else -> colors.textSecondary
-            }
-        )
-    }
-}
-
-@Composable
-private fun StudyTaskCard(task: StudyTaskEntity, onClick: () -> Unit) {
+private fun StudyTaskCard(now: Long, task: StudyTaskEntity, onClick: () -> Unit) {
     val colors = AppTheme.colors
     val isMasses = AppTheme.isMasses
     val taskType = task.taskType()
-    val urgent = task.isUrgent()
+    val urgent = task.isUrgent(now)
 
     val badgeBg = if (isMasses) {
         when (taskType) {
@@ -713,13 +659,13 @@ private fun StudyTaskCard(task: StudyTaskEntity, onClick: () -> Unit) {
                             text = task.extraInfo,
                             fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
                             fontSize = 11.sp,
-                            color = colors.primary
+                            color = colors.primaryDeep
                         )
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = task.formatRemaining(),
+                        text = task.formatRemaining(now),
                         fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
                         fontSize = if (isMasses) 12.sp else 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -743,6 +689,7 @@ private fun StudyTaskCard(task: StudyTaskEntity, onClick: () -> Unit) {
 
 @Composable
 private fun ExamListContent(
+    now: Long,
     chaoxingExams: List<StudyTaskEntity>,
     isConnected: Boolean,
     onExamClick: (StudyTaskEntity) -> Unit
@@ -774,10 +721,11 @@ private fun ExamListContent(
                 }
             } else {
                 items(chaoxingExams, key = { it.id }) { exam ->
-                    StudyTaskCard(task = exam, onClick = { onExamClick(exam) })
+                    StudyTaskCard(now = now, task = exam, onClick = { onExamClick(exam) })
                 }
             }
         } else {
+            item { Text("示例考试 · 未连接学习通", color = colors.textSecondary, fontSize = 13.sp) }
             items(HfuuDefaults.demoExams, key = { it.id }) { exam ->
                 ThemedCard(
                     accentColor = if (isMasses) MassesCobalt else null,
@@ -809,7 +757,7 @@ private fun ExamListContent(
                                 text = exam.examType,
                                 fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
                                 fontSize = 11.sp,
-                                color = colors.primary,
+                                color = colors.primaryDeep,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(if (isMasses) 2.dp else 6.dp))
                                     .background(colors.primaryLight)
@@ -835,9 +783,9 @@ private fun ExamListContent(
     }
 }
 
-private fun formatRelativeMinutes(lastSyncMillis: Long): String {
+private fun formatRelativeMinutes(lastSyncMillis: Long, now: Long): String {
     if (lastSyncMillis <= 0L) return "尚未同步"
-    val diffMins = ((System.currentTimeMillis() - lastSyncMillis) / 60_000L).coerceAtLeast(0L)
+    val diffMins = ((now - lastSyncMillis) / 60_000L).coerceAtLeast(0L)
     return when {
         diffMins < 1 -> "刚刚查的"
         diffMins < 60 -> "$diffMins 分钟前查的"
@@ -858,4 +806,61 @@ private fun openChaoxingOrLogin(context: Context, fallbackLogin: () -> Unit) {
             fallbackLogin()
         }
     }
+}
+
+internal data class TaskStats(val done: Int, val total: Int, val demo: Boolean) {
+    init { require(done in 0..total) }
+    val fraction get() = if (total == 0) 0f else done.toFloat() / total
+}
+
+internal fun taskStats(tasks: List<StudyTaskEntity>): TaskStats =
+    TaskStats(tasks.count { it.isCompleted }, tasks.size, tasks.any { it.id.startsWith("demo_") })
+
+@Composable
+private fun SyncButton(syncing: Boolean, refresh: () -> Unit) {
+    val angle = remember { Animatable(0f) }
+    LaunchedEffect(syncing) {
+        if (syncing && coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor != 0f) {
+            while (true) {
+                angle.animateTo(360f, tween(((360f - angle.value) * 2.4f).toInt().coerceAtLeast(1),
+                    easing = LinearEasing))
+                angle.snapTo(0f)
+                androidx.compose.runtime.withFrameNanos { }
+            }
+        } else if (angle.value != 0f) {
+            angle.animateTo(if (angle.value < 180f) 0f else 360f, tween(180))
+            angle.snapTo(0f)
+        }
+    }
+    IconButton(onClick = refresh, enabled = !syncing) {
+        Icon(Icons.Rounded.Refresh, contentDescription = if (syncing) "正在刷新" else "刷新",
+            tint = if (syncing) AppTheme.colors.primaryDeep else AppTheme.colors.textSecondary,
+            modifier = Modifier.size(24.dp).graphicsLayer { rotationZ = angle.value })
+    }
+}
+
+internal enum class TaskScope(val label: String) {
+    ALL("全部"), OPEN("未完成"), URGENT("临近截止")
+}
+
+internal fun matchingTasks(tasks: List<StudyTaskEntity>, query: String, scope: TaskScope, now: Long) =
+    tasks.filter { task ->
+        val included = when (scope) {
+            TaskScope.ALL -> true
+            TaskScope.OPEN -> !task.isCompleted
+            TaskScope.URGENT -> task.isUrgent(now)
+        }
+        included && matchesWords(query, task.title, task.courseName)
+    }
+
+internal fun nextClockTick(tasks: List<StudyTaskEntity>, now: Long): Long {
+    var delay = 60_000L - now % 60_000L
+    for (task in tasks) {
+        if (task.isCompleted || task.deadlineMillis <= now) continue
+        val remaining = task.deadlineMillis - now
+        delay = minOf(delay, remaining, remaining % 60_000L + 1)
+        val untilUrgent = remaining - 12 * 60 * 60_000L
+        if (untilUrgent > 0) delay = minOf(delay, untilUrgent)
+    }
+    return delay
 }

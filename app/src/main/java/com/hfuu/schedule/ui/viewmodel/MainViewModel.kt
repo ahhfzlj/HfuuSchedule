@@ -1,5 +1,13 @@
 package com.hfuu.schedule.ui.viewmodel
 
+import com.hfuu.schedule.data.model.Archive
+import com.hfuu.schedule.data.model.Personal
+import android.net.Uri
+import kotlinx.coroutines.CancellationException
+import com.hfuu.schedule.ui.schedule.planTerm
+import com.hfuu.schedule.ui.schedule.calendar
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -49,17 +57,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val agendaEvents: StateFlow<List<AgendaEventEntity>> = repo.agendaEventsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val hideWeekends: StateFlow<Boolean> = repo.hideWeekendsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    private fun preferenceError() = postToast("设置保存失败，请重试")
 
-    val memoEnabled: StateFlow<Boolean> = repo.memoEnabledFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    private val weekends = SwitchPreference(viewModelScope, repo.hideWeekendsFlow,
+        false, repo::setHideWeekends, ::preferenceError)
+    private val memo = SwitchPreference(viewModelScope, repo.memoEnabledFlow,
+        false, repo::setMemoEnabled, ::preferenceError)
+    private val launchAgenda = SwitchPreference(viewModelScope, repo.startInAgendaFlow,
+        repo.getStartInAgendaSync(), repo::setStartInAgenda, ::preferenceError)
+
+    val hideWeekends = weekends.value
+    val memoEnabled = memo.value
+    val startInAgenda = launchAgenda.value
 
     val uiStyle: StateFlow<AppUiStyle> = repo.uiStyleFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppUiStyle.DEFAULT)
 
-    val startInAgenda: StateFlow<Boolean> = repo.startInAgendaFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), repo.getStartInAgendaSync())
 
     val initialStartInAgenda: Boolean = repo.getStartInAgendaSync()
 
@@ -79,6 +92,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             semesterConfig.collect { cfg ->
                 _selectedWeek.value = cfg.currentWeek()
+            }
+        }
+    }
+
+    val personal = repo.personalFlow.stateIn(viewModelScope, SharingStarted.Eagerly, Personal())
+    private val pendingArchive = MutableStateFlow<Archive?>(null)
+    val preview = pendingArchive.asStateFlow()
+    private val transferring = MutableStateFlow(false)
+    val busy = transferring.asStateFlow()
+
+    fun savePersonal(settings: Personal) {
+        viewModelScope.launch { repo.savePersonal(settings) }
+    }
+
+    fun moveWeek(original: CourseEntity, week: Int, edited: CourseEntity) {
+        viewModelScope.launch {
+            try {
+                repo.moveWeek(original, week, edited)
+                postToast("已调整第 $week 周课程")
+            } catch (e: IllegalArgumentException) {
+                postToast("课程已有变化，请重新打开后再调课")
+            }
+        }
+    }
+
+    private fun transfer(block: suspend () -> Unit) {
+        if (!transferring.compareAndSet(false, true)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                postToast("备份操作失败，请检查文件版本、内容和存储空间")
+            } finally { transferring.value = false }
+        }
+    }
+
+    fun backup(uri: Uri) = transfer {
+        val bytes = encodeBackup(repo.snapshot())
+        checkNotNull(getApplication<Application>().contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+        postToast("已保存本地备份")
+    }
+
+    fun inspectBackup(uri: Uri) = transfer {
+        pendingArchive.value = null
+        pendingArchive.value = checkNotNull(getApplication<Application>().contentResolver.openInputStream(uri))
+            .use { decodeBackup(it) }
+    }
+
+    fun dismissBackup() { pendingArchive.value = null }
+
+    fun restoreBackup() = transfer {
+        val archive = pendingArchive.value ?: return@transfer
+        repo.restore(archive)
+        pendingArchive.value = null
+        _selectedWeek.value = archive.semester.currentWeek()
+        postToast("恢复完成，账号登录状态未更改")
+    }
+
+    fun exportSemester(uri: android.net.Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val plan = planTerm(repo.coursesFlow.first(), repo.semesterConfigFlow.first(), repo.timeSlotsFlow.first())
+                val data = plan.calendar(java.time.ZoneId.systemDefault(), java.time.Instant.now())
+                val output = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+                    ?: throw java.io.IOException("无法写入")
+                output.bufferedWriter(Charsets.UTF_8).use { it.write(data) }
+                postToast("已导出 ${plan.meetings.size} 次课程" +
+                    if (plan.skipped > 0) "，跳过 ${plan.skipped} 次作息时间无效的课程" else "")
+            } catch (e: java.io.IOException) {
+                postToast("导出失败，请检查文件位置和剩余空间")
+            } catch (e: SecurityException) {
+                postToast("无法写入所选位置，请重新选择")
             }
         }
     }
@@ -147,16 +234,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncChaoxingTasks() {
-        if (_isSyncingChaoxing.value) return
+        if (!_isSyncingChaoxing.compareAndSet(false, true)) return
         viewModelScope.launch {
-            _isSyncingChaoxing.value = true
-            val res = repo.syncChaoxingTasks()
-            res.onSuccess { sync ->
-                _toastMessage.value = sync.message
-            }.onFailure { err ->
-                _toastMessage.value = "学习通同步失败：${err.message ?: "请重新登录学习通"}"
+            try {
+                val res = repo.syncChaoxingTasks()
+                res.onSuccess { sync ->
+                    _toastMessage.value = sync.message
+                }.onFailure { err ->
+                    _toastMessage.value = "学习通同步失败：${err.message ?: "请重新登录学习通"}"
+                }
+            } finally {
+                _isSyncingChaoxing.value = false
             }
-            _isSyncingChaoxing.value = false
         }
     }
 
@@ -209,22 +298,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setHideWeekends(hide: Boolean) {
-        viewModelScope.launch {
-            repo.setHideWeekends(hide)
-        }
-    }
-
-    fun setMemoEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            repo.setMemoEnabled(enabled)
-            _toastMessage.value = if (enabled) {
-                "课表备忘录已开启，点击课程或空白时段即可添加备忘"
-            } else {
-                "课表备忘录已关闭"
-            }
-        }
-    }
+    fun setHideWeekends(hide: Boolean) = weekends.set(hide)
+    fun setMemoEnabled(enabled: Boolean) = memo.set(enabled)
+    fun setStartInAgenda(enabled: Boolean) = launchAgenda.set(enabled)
 
     fun setUiStyle(style: AppUiStyle) {
         viewModelScope.launch {
@@ -232,17 +308,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _toastMessage.value = when (style) {
                 AppUiStyle.DEFAULT -> "已切换为「拾光极简」默认 UI"
                 AppUiStyle.MASSES_TRAVELS -> "已切换为「众生行迹」风格 UI"
-            }
-        }
-    }
-
-    fun setStartInAgenda(enabled: Boolean) {
-        viewModelScope.launch {
-            repo.setStartInAgenda(enabled)
-            _toastMessage.value = if (enabled) {
-                "已开启：下次启动 App 将直接进入「日程」"
-            } else {
-                "已恢复：启动 App 默认进入「课表」"
             }
         }
     }

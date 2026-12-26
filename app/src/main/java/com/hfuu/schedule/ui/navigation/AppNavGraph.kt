@@ -1,7 +1,30 @@
 package com.hfuu.schedule.ui.navigation
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import com.hfuu.schedule.ui.theme.PageSpring
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.hfuu.schedule.ui.theme.TAB_MS
+import com.hfuu.schedule.ui.theme.DETAIL_MS
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import com.hfuu.schedule.ui.theme.selectionTrack
+import com.hfuu.schedule.ui.theme.FluidEase
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,9 +48,6 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -65,7 +85,6 @@ import com.hfuu.schedule.ui.schedule.ScheduleScreen
 import com.hfuu.schedule.ui.study.ChaoxingLoginScreen
 import com.hfuu.schedule.ui.study.StudyScreen
 import com.hfuu.schedule.ui.theme.AppTheme
-import com.hfuu.schedule.ui.theme.CardSurface
 import com.hfuu.schedule.ui.theme.MassesCobalt
 import com.hfuu.schedule.ui.theme.MassesCobaltLight
 import com.hfuu.schedule.ui.theme.MassesCrimson
@@ -74,8 +93,6 @@ import com.hfuu.schedule.ui.theme.MassesInk
 import com.hfuu.schedule.ui.theme.MassesMuted
 import com.hfuu.schedule.ui.theme.MassesSlate
 import com.hfuu.schedule.ui.theme.MassesSurface
-import com.hfuu.schedule.ui.theme.TextPrimary
-import com.hfuu.schedule.ui.theme.TextSecondary
 import com.hfuu.schedule.ui.viewmodel.MainViewModel
 
 object Routes {
@@ -108,12 +125,40 @@ private data class BottomTab(
     val unselectedIcon: ImageVector
 )
 
+@Composable
+private fun NavigationGlyph(tab: BottomTab, active: Boolean, size: Dp) {
+    val colors = AppTheme.colors
+    val fill = animateFloatAsState(if (active) 1f else 0f, PageSpring, label = "tab fill")
+    Box(Modifier.size(size).graphicsLayer {
+        val t = fill.value
+        translationY = -1.dp.toPx() * t
+        scaleX = 1f + .065f * t
+        scaleY = scaleX
+    }) {
+        Icon(tab.unselectedIcon, null, tint = colors.textSecondary,
+            modifier = Modifier.size(size).graphicsLayer { alpha = 1f - fill.value })
+        Icon(tab.selectedIcon, null, tint = colors.primaryDeep,
+            modifier = Modifier.size(size).graphicsLayer { alpha = fill.value })
+    }
+}
+
 private val bottomTabs = listOf(
     BottomTab(Routes.SCHEDULE, "01", "课表", "SCHEDULE", Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
     BottomTab(Routes.STUDY, "02", "学习", "COVENANT", Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
     BottomTab(Routes.AGENDA, "03", "日程", "AGENDA", Icons.Rounded.EventAvailable, Icons.Outlined.EventAvailable),
     BottomTab(Routes.PROFILE, "04", "我的", "ARCHIVE", Icons.Rounded.Person, Icons.Outlined.Person)
 )
+
+private fun tabIndex(route: String?) = bottomTabs.indexOfFirst { it.route == route }
+
+private fun AnimatedContentTransitionScope<androidx.navigation.NavBackStackEntry>.tabDirection() =
+    tabDirection(initialState.destination.route, targetState.destination.route)
+
+internal fun tabDirection(source: String?, destination: String?): Int {
+    val from = tabIndex(source)
+    val to = tabIndex(destination)
+    return if (from < 0 || to < 0) 0 else to.compareTo(from)
+}
 
 @Composable
 fun AppNavGraph(viewModel: MainViewModel) {
@@ -132,11 +177,10 @@ fun AppNavGraph(viewModel: MainViewModel) {
     }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = currentRoute in bottomTabs.map { it.route }
+    val currentRoute = backStackEntry?.destination?.route ?: startDestination
 
     fun navigateBottomTab(route: String) {
-        if (currentRoute != route) {
+        if (tabIndex(currentRoute) >= 0 && currentRoute != route) {
             navController.navigate(route) {
                 popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                 launchSingleTop = true
@@ -145,7 +189,15 @@ fun AppNavGraph(viewModel: MainViewModel) {
         }
     }
 
+    // Root destinations keep their own bottom space during a push/pop.
+    // Measuring the host against a disappearing bar would resize both pages mid-flight.
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    var barHeight by remember(density) { mutableStateOf(62.dp) }
+    val tabPadding = if (isMasses) 65.dp else barHeight
+
     Scaffold(
+        containerColor = AppTheme.colors.background,
         snackbarHost = {
             SnackbarHost(snackbarHostState) { data ->
                 if (isMasses) {
@@ -182,39 +234,52 @@ fun AppNavGraph(viewModel: MainViewModel) {
             }
         },
         bottomBar = {
-            if (showBottomBar) {
+            AnimatedContent(
+                targetState = currentRoute,
+                contentKey = { tabIndex(it) >= 0 },
+                transitionSpec = {
+                    ((slideInVertically(tween(DETAIL_MS, easing = FluidEase)) { it } + fadeIn(tween(180)))
+                        togetherWith (slideOutVertically(tween(210)) { it } + fadeOut(tween(180))))
+                        .using(null)
+                },
+                label = "navigation bar"
+            ) { route ->
+                if (tabIndex(route) < 0) return@AnimatedContent
                 if (isMasses) {
                     MassesBottomBar(
-                        currentRoute = currentRoute,
+                        currentRoute = route,
                         onSelectTab = ::navigateBottomTab
                     )
                 } else {
-                    NavigationBar(
-                        containerColor = CardSurface,
-                        tonalElevation = 0.dp
-                    ) {
-                        bottomTabs.forEach { tab ->
-                            val selected = currentRoute == tab.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateBottomTab(tab.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = {
-                                    Text(text = tab.label, fontSize = 11.sp)
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = TextPrimary,
-                                    selectedTextColor = TextPrimary,
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary,
-                                    indicatorColor = Color.Transparent
+                    val colors = AppTheme.colors
+                    val capsule = RoundedCornerShape(18.dp)
+                    Box(Modifier.background(colors.surface).navigationBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 5.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().onSizeChanged {
+                                    barHeight = with(density) { it.height.toDp() } + 10.dp
+                                }.clip(capsule)
+                                .selectionTrack(tabIndex(route), bottomTabs.size, colors.primaryLight) {
+                                    navigateBottomTab(bottomTabs[it].route)
+                                }
+                        ) {
+                            bottomTabs.forEach { tab ->
+                                val active = route == tab.route
+                                val tint by animateColorAsState(
+                                    if (active) colors.primaryDeep else colors.textSecondary,
+                                    tween(185, easing = FluidEase), label = "navigation label"
                                 )
-                            )
+                                Column(
+                                    Modifier.weight(1f).clip(capsule)
+                                        .selectable(active, role = Role.Tab) { navigateBottomTab(tab.route) }
+                                        .padding(vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    NavigationGlyph(tab, active, 23.dp)
+                                    Text(tab.label, color = tint, fontSize = 12.sp, lineHeight = 17.sp,
+                                        fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
                     }
                 }
@@ -224,37 +289,76 @@ fun AppNavGraph(viewModel: MainViewModel) {
         NavHost(
             navController = navController,
             startDestination = startDestination,
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier.padding(PaddingValues(
+                start = innerPadding.calculateStartPadding(direction),
+                top = innerPadding.calculateTopPadding(),
+                end = innerPadding.calculateEndPadding(direction),
+                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            )),
+            enterTransition = {
+                val step = tabDirection()
+                if (step != 0) {
+                    slideInHorizontally(tween(TAB_MS, easing = FluidEase)) { step * it / 12 } +
+                        fadeIn(tween(190))
+                } else slideInHorizontally(tween(DETAIL_MS, easing = FluidEase)) { it }
+            },
+            exitTransition = {
+                val step = tabDirection()
+                if (step != 0) {
+                    slideOutHorizontally(tween(TAB_MS, easing = FluidEase)) { -step * it / 16 } +
+                        fadeOut(tween(180, delayMillis = 65))
+                } else slideOutHorizontally(tween(DETAIL_MS, easing = FluidEase)) { -it / 5 }
+            },
+            popEnterTransition = {
+                val step = tabDirection()
+                if (step != 0) {
+                    slideInHorizontally(tween(TAB_MS, easing = FluidEase)) { step * it / 12 } +
+                        fadeIn(tween(180, delayMillis = 45))
+                } else slideInHorizontally(tween(DETAIL_MS, easing = FluidEase)) { -it / 5 }
+            },
+            popExitTransition = {
+                val step = tabDirection()
+                if (step != 0) {
+                    slideOutHorizontally(tween(TAB_MS, easing = FluidEase)) { -step * it / 16 } +
+                        fadeOut(tween(190))
+                } else slideOutHorizontally(tween(DETAIL_MS, easing = FluidEase)) { it }
+            }
         ) {
             composable(Routes.SCHEDULE) {
-                ScheduleScreen(
-                    viewModel = viewModel,
-                    onOpenJwxtImport = { navController.navigate(Routes.JWXT_IMPORT) },
-                    onOpenTimeSettings = { navController.navigate(Routes.TIME_SETTINGS) }
-                )
+                Box(Modifier.padding(bottom = tabPadding)) {
+                    ScheduleScreen(
+                        viewModel = viewModel,
+                        onOpenJwxtImport = { navController.navigate(Routes.JWXT_IMPORT) },
+                        onOpenTimeSettings = { navController.navigate(Routes.TIME_SETTINGS) }
+                    )
+                }
             }
             composable(Routes.STUDY) {
-                StudyScreen(
-                    viewModel = viewModel,
-                    onOpenChaoxingLogin = { navController.navigate(Routes.CHAOXING_LOGIN) }
-                )
+                Box(Modifier.padding(bottom = tabPadding)) {
+                    StudyScreen(
+                        viewModel = viewModel,
+                        onOpenChaoxingLogin = { navController.navigate(Routes.CHAOXING_LOGIN) }
+                    )
+                }
             }
             composable(Routes.AGENDA) {
-                AgendaScreen(
-                    viewModel = viewModel,
-                    onOpenAddAgenda = { presetTag, presetDateIso ->
-                        navController.navigate(
-                            Routes.agendaEditorRoute(
-                                eventId = 0L,
-                                presetTag = presetTag?.name.orEmpty(),
-                                presetDate = presetDateIso
+                Box(Modifier.padding(bottom = tabPadding)) {
+                    AgendaScreen(
+                        viewModel = viewModel,
+                        onOpenAddAgenda = { presetTag, presetDateIso ->
+                            navController.navigate(
+                                Routes.agendaEditorRoute(
+                                    eventId = 0L,
+                                    presetTag = presetTag?.name.orEmpty(),
+                                    presetDate = presetDateIso
+                                )
                             )
-                        )
-                    },
-                    onOpenEditAgenda = { eventId ->
-                        navController.navigate(Routes.agendaEditorRoute(eventId = eventId))
-                    }
-                )
+                        },
+                        onOpenEditAgenda = { eventId ->
+                            navController.navigate(Routes.agendaEditorRoute(eventId = eventId))
+                        }
+                    )
+                }
             }
             composable(
                 route = Routes.AGENDA_EDITOR,
@@ -276,14 +380,16 @@ fun AppNavGraph(viewModel: MainViewModel) {
                 )
             }
             composable(Routes.PROFILE) {
-                ProfileScreen(
-                    viewModel = viewModel,
-                    onOpenAccountManage = { navController.navigate(Routes.ACCOUNT_MANAGE) },
-                    onOpenJwxtImport = { navController.navigate(Routes.JWXT_IMPORT) },
-                    onOpenSemesterSettings = { navController.navigate(Routes.SEMESTER_SETTINGS) },
-                    onOpenTimeSettings = { navController.navigate(Routes.TIME_SETTINGS) },
-                    onOpenUiStyle = { navController.navigate(Routes.UI_STYLE) }
-                )
+                Box(Modifier.padding(bottom = tabPadding)) {
+                    ProfileScreen(
+                        viewModel = viewModel,
+                        onOpenAccountManage = { navController.navigate(Routes.ACCOUNT_MANAGE) },
+                        onOpenJwxtImport = { navController.navigate(Routes.JWXT_IMPORT) },
+                        onOpenSemesterSettings = { navController.navigate(Routes.SEMESTER_SETTINGS) },
+                        onOpenTimeSettings = { navController.navigate(Routes.TIME_SETTINGS) },
+                        onOpenUiStyle = { navController.navigate(Routes.UI_STYLE) }
+                    )
+                }
             }
             composable(Routes.JWXT_IMPORT) {
                 JwxtImportScreen(
@@ -339,7 +445,7 @@ private fun MassesBottomBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MassesSurface)
+            .background(AppTheme.colors.surface)
             .navigationBarsPadding()
     ) {
         // 顶部克莱因蓝与曜石黑复合轴线
@@ -352,7 +458,10 @@ private fun MassesBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp),
+                .height(64.dp)
+                .selectionTrack(tabIndex(currentRoute), bottomTabs.size, AppTheme.colors.primaryLight, showRule = true) {
+                    onSelectTab(bottomTabs[it].route)
+                },
             verticalAlignment = Alignment.CenterVertically
         ) {
             bottomTabs.forEachIndexed { idx, tab ->
@@ -361,32 +470,14 @@ private fun MassesBottomBar(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .background(if (selected) MassesCobaltLight.copy(alpha = 0.6f) else Color.Transparent)
-                        .clickable { onSelectTab(tab.route) }
+                        .selectable(selected, role = Role.Tab) { onSelectTab(tab.route) }
                 ) {
-                    if (selected) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.5.dp)
-                                .align(Alignment.TopCenter)
-                                .background(MassesCobalt)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 6.dp, end = 6.dp)
-                                .size(4.dp)
-                                .background(MassesCrimson)
-                        )
-                    }
-
                     Text(
                         text = tab.indexCode,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 8.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (selected) MassesCobalt else MassesMuted,
+                        color = if (selected) AppTheme.colors.primaryDeep else AppTheme.colors.textTertiary,
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(start = 6.dp, top = 5.dp)
@@ -399,19 +490,14 @@ private fun MassesBottomBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.label,
-                            tint = if (selected) MassesCobalt else MassesSlate,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        NavigationGlyph(tab, selected, 20.dp)
                         Spacer(Modifier.height(1.dp))
                         Text(
                             text = tab.label,
                             fontSize = 10.5.sp,
                             lineHeight = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) MassesInk else MassesSlate
+                            color = if (selected) AppTheme.colors.textPrimary else AppTheme.colors.textSecondary
                         )
                         Text(
                             text = tab.englishLabel,
@@ -419,7 +505,7 @@ private fun MassesBottomBar(
                             fontSize = 7.sp,
                             lineHeight = 8.sp,
                             letterSpacing = 0.5.sp,
-                            color = if (selected) MassesCobalt else MassesMuted
+                            color = if (selected) AppTheme.colors.primaryDeep else AppTheme.colors.textTertiary
                         )
                     }
                 }

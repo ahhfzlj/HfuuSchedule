@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface AgendaDao {
+    @Query("SELECT * FROM agenda_events")
+    suspend fun snapshot(): List<AgendaEventEntity>
+
     @Query("SELECT * FROM agenda_events ORDER BY isCompleted ASC, startMillis ASC")
     fun observeAllEvents(): Flow<List<AgendaEventEntity>>
 

@@ -11,12 +11,18 @@ import com.hfuu.schedule.ui.theme.HfuuScheduleTheme
 import com.hfuu.schedule.ui.viewmodel.MainViewModel
 
 class MainActivity : ComponentActivity() {
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) LessonWidget.refresh(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             val mainViewModel: MainViewModel = viewModel()
             val uiStyle by mainViewModel.uiStyle.collectAsState()
-            HfuuScheduleTheme(uiStyle = uiStyle) {
+            val personal by mainViewModel.personal.collectAsState()
+            HfuuScheduleTheme(uiStyle = uiStyle, appearance = personal.appearance) {
                 AppNavGraph(viewModel = mainViewModel)
             }
         }

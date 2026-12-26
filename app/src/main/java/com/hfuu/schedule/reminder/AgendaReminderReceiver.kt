@@ -23,6 +23,7 @@ import com.hfuu.schedule.R
 class AgendaReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.data == null) return // ignore stale alarms queued by pre-migration builds
         val eventId = intent.getLongExtra(EXTRA_EVENT_ID, 0L)
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "日程提醒" }
         val subtitle = intent.getStringExtra(EXTRA_SUBTITLE).orEmpty().ifBlank { "你有一项日程即将开始" }
@@ -115,7 +116,7 @@ class AgendaReminderReceiver : BroadcastReceiver() {
             val notifyId = if (eventId == -999L) {
                 999999
             } else {
-                (eventId.toInt() and 0x7FFFFFFF).coerceAtLeast(1000)
+                eventId.toInt()
             }
 
             runCatching {

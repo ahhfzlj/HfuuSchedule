@@ -1,5 +1,8 @@
 package com.hfuu.schedule.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.darkColorScheme
+import com.hfuu.schedule.data.model.Appearance
 import android.app.Activity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
@@ -47,12 +50,21 @@ private val MassesColorScheme = lightColorScheme(
 @Composable
 fun HfuuScheduleTheme(
     uiStyle: AppUiStyle = AppUiStyle.DEFAULT,
+    appearance: Appearance = Appearance.SYSTEM,
     content: @Composable () -> Unit
 ) {
     val isMasses = uiStyle == AppUiStyle.MASSES_TRAVELS
-    val colors = if (isMasses) MassesAppColors else DefaultAppColors
+    val dark = appearance == Appearance.DARK || (appearance == Appearance.SYSTEM && isSystemInDarkTheme())
+    val colors = if (dark) {
+        if (isMasses) NightMasses else NightDefault
+    } else if (isMasses) MassesAppColors else DefaultAppColors
     val metrics = if (isMasses) MassesAppMetrics else DefaultAppMetrics
-    val colorScheme = if (isMasses) MassesColorScheme else LightColorScheme
+    val colorScheme = if (dark) darkColorScheme(
+        primary = colors.primaryDeep, onPrimary = colors.background, primaryContainer = colors.primaryLight,
+        onPrimaryContainer = colors.textPrimary, surface = colors.surface, onSurface = colors.textPrimary,
+        background = colors.background, onBackground = colors.textPrimary, surfaceVariant = colors.chipBg,
+        onSurfaceVariant = colors.textSecondary, error = colors.danger, outline = colors.border
+    ) else if (isMasses) MassesColorScheme else LightColorScheme
     val typography = if (isMasses) MassesTypography else AppTypography
 
     val view = LocalView.current
@@ -61,10 +73,11 @@ fun HfuuScheduleTheme(
             val window = (view.context as? Activity)?.window
             if (window != null) {
                 @Suppress("DEPRECATION")
-                window.statusBarColor = if (isMasses) MassesSurface.toArgb() else AppBackground.toArgb()
+                window.statusBarColor = colors.background.toArgb()
                 @Suppress("DEPRECATION")
                 window.navigationBarColor = colors.surface.toArgb()
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = true
+                WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !dark
+                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !dark
             }
         }
     }

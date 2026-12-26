@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,7 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -90,7 +89,7 @@ fun TopBarMascot(
     onQuote: ((String) -> Unit)? = null
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "mascot_float")
-    val bobDp by infiniteTransition.animateFloat(
+    val bobDp = infiniteTransition.animateFloat(
         initialValue = -1.4f,
         targetValue = 1.4f,
         animationSpec = infiniteRepeatable(
@@ -102,7 +101,7 @@ fun TopBarMascot(
 
     var popped by remember { mutableStateOf(false) }
     var tapCount by remember { mutableIntStateOf(0) }
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         targetValue = if (popped) 1.18f else 1f,
         animationSpec = spring(dampingRatio = 0.42f, stiffness = 420f),
         label = "mascot_scale"
@@ -135,8 +134,11 @@ fun TopBarMascot(
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxSize()
-                .offset(y = bobDp.dp)
-                .scale(scale)
+                .graphicsLayer {
+                    translationY = bobDp.value.dp.toPx()
+                    scaleX = scale.value
+                    scaleY = scale.value
+                }
         )
     }
 }
@@ -154,6 +156,18 @@ fun MassesBlueprintBackdrop(
     variant: MassesBackdropVariant,
     modifier: Modifier = Modifier
 ) {
+    if (AppTheme.colors === NightMasses) {
+        val palette = AppTheme.colors
+        Canvas(modifier.fillMaxSize().background(palette.background)) {
+            val step = 28.dp.toPx()
+            val ink = palette.primaryDeep.copy(alpha = .06f)
+            for (i in 0..(size.width / step).toInt())
+                drawLine(ink, Offset(i * step, 0f), Offset(i * step, size.height))
+            for (i in 0..(size.height / step).toInt())
+                drawLine(ink, Offset(0f, i * step), Offset(size.width, i * step))
+        }
+        return
+    }
     val posterRes = when (variant) {
         MassesBackdropVariant.SCHEDULE -> R.drawable.poster_mt_blueprint
         MassesBackdropVariant.AGENDA -> R.drawable.poster_mt_home
@@ -502,7 +516,7 @@ fun ThemedCard(
             color = colors.surface,
             modifier = modifier
                 .fillMaxWidth()
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .then(if (onClick != null) Modifier.pressFeedback(onClick) else Modifier)
         ) {
             Box(content = content)
         }
@@ -548,7 +562,7 @@ fun ThemedCard(
                         stroke
                     )
                 }
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .then(if (onClick != null) Modifier.pressFeedback(onClick) else Modifier)
         ) {
             content()
             if (indexTag != null) {
@@ -592,7 +606,7 @@ fun MassesInfinitySlashBadge(
             fontFamily = FontFamily.Serif,
             fontSize = if (compact) 13.sp else 16.sp,
             fontWeight = FontWeight.Bold,
-            color = MassesInk
+            color = AppTheme.colors.textPrimary
         )
         Canvas(
             modifier = Modifier
@@ -665,7 +679,7 @@ fun MassesPageHeader(
                                 text = title,
                                 fontSize = 23.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MassesInk,
+                                color = AppTheme.colors.textPrimary,
                                 letterSpacing = 1.sp,
                                 maxLines = 1
                             )
@@ -685,7 +699,7 @@ fun MassesPageHeader(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 9.5.sp,
                                 letterSpacing = 1.sp,
-                                color = MassesSlate,
+                                color = AppTheme.colors.textSecondary,
                                 maxLines = 1
                             )
                         }

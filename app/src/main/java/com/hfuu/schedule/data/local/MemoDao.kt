@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface MemoDao {
+    @Query("SELECT * FROM schedule_memos")
+    suspend fun snapshot(): List<ScheduleMemoEntity>
+
     @Query("SELECT * FROM schedule_memos ORDER BY dayOfWeek ASC, startSection ASC, id ASC")
     fun observeAllMemos(): Flow<List<ScheduleMemoEntity>>
 

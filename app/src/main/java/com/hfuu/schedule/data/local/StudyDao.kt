@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface StudyDao {
+    @Query("SELECT * FROM study_tasks")
+    suspend fun snapshot(): List<StudyTaskEntity>
+
     @Query("SELECT * FROM study_tasks ORDER BY isCompleted ASC, CASE WHEN deadlineMillis > 0 THEN 0 ELSE 1 END ASC, deadlineMillis ASC")
     fun observeAllTasks(): Flow<List<StudyTaskEntity>>
 

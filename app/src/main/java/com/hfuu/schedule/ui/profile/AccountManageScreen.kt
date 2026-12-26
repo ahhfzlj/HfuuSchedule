@@ -1,5 +1,6 @@
 package com.hfuu.schedule.ui.profile
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -207,7 +208,7 @@ fun AccountManageScreen(
                         viewModel.saveJwxtAccount(username.trim(), password)
                         showJwxtCredDialog = false
                     }
-                ) { Text("保存", color = colors.primary, fontWeight = FontWeight.SemiBold) }
+                ) { Text("保存", color = colors.primaryDeep, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showJwxtCredDialog = false }) { Text("取消", color = colors.textSecondary) }
@@ -259,7 +260,9 @@ private fun AccountCard(
                     color = if (connected) colors.success else colors.textSecondary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(if (isMasses) 2.dp else 8.dp))
-                        .background(if (connected) colors.successBg else colors.chipBg)
+                        .background(animateColorAsState(
+                            if (connected) colors.successBg else colors.chipBg, label = "account status"
+                        ).value)
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }

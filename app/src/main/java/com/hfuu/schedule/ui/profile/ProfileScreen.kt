@@ -1,5 +1,13 @@
 package com.hfuu.schedule.ui.profile
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import androidx.compose.ui.platform.LocalContext
+import com.hfuu.schedule.LessonWidget
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.hfuu.schedule.ui.theme.SwitchRow
+import com.hfuu.schedule.ui.theme.pressFeedback
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,8 +34,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -85,6 +91,22 @@ fun ProfileScreen(
     val metrics = AppTheme.metrics
     val isMasses = metrics.isMasses
 
+    val context = LocalContext.current
+    val exportCalendar = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/calendar")
+    ) { uri -> if (uri != null) viewModel.exportSemester(uri) }
+    var confirmExport by remember { mutableStateOf(false) }
+    if (confirmExport) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmExport = false },
+        shape = metrics.dialogShape,
+        title = { Text("导出本学期课程") },
+        text = { Text("按实际周次和本机时区生成 ICS 文件，包含周末课程、教师和教室，不含账号、日程或备忘。导入日历后不会自动同步，重复导入可能产生重复事件。") },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmExport = false }) { Text("取消") } },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = {
+            confirmExport = false
+            exportCalendar.launch("合大课表-" + semester.startDateIso + ".ics")
+        }) { Text("选择保存位置") } }
+    )
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showUnbindConfirm by remember { mutableStateOf(false) }
     var showClearCacheConfirm by remember { mutableStateOf(false) }
@@ -120,7 +142,7 @@ fun ProfileScreen(
             } else {
                 Text(
                     text = "我的",
-                    fontSize = 30.sp,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.Bold,
                     color = colors.textPrimary
                 )
@@ -147,10 +169,10 @@ fun ProfileScreen(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = if (isMasses) "LINKED ${accountState.connectedCount()}/3" else "已连 ${accountState.connectedCount()} / 3",
+                            text = if (isMasses) "LINKED ${accountState.connectedCount()}/3" else "已连接 ${accountState.connectedCount()} / 3",
                             fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
                             fontSize = if (isMasses) 12.sp else 14.sp,
-                            color = if (isMasses) MassesCobalt else colors.textSecondary,
+                            color = if (isMasses) AppTheme.colors.primaryDeep else colors.textSecondary,
                             fontWeight = if (isMasses) FontWeight.SemiBold else FontWeight.Normal
                         )
                         Icon(
@@ -255,7 +277,7 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(RoundedCornerShape(if (isMasses) 2.dp else 10.dp))
-                                .background(if (isMasses) MassesCobaltLight else colors.primaryLight)
+                                .background(colors.primaryLight)
                                 .then(
                                     if (isMasses) Modifier.border(1.dp, MassesCobalt.copy(alpha = 0.45f), RoundedCornerShape(2.dp))
                                     else Modifier
@@ -265,7 +287,7 @@ fun ProfileScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Palette,
                                 contentDescription = null,
-                                tint = colors.primary,
+                                tint = colors.primaryDeep,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -324,6 +346,8 @@ fun ProfileScreen(
                 }
             }
 
+            PersonalTools(viewModel)
+
             // 4. 教务同步 / 学期设置 / 上课时间
             ThemedCard(
                 indexTag = if (isMasses) "SYS // 03" else null
@@ -335,6 +359,16 @@ fun ProfileScreen(
                         showRefreshIcon = true,
                         onClick = onOpenJwxtImport
                     )
+                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsRow(title = "桌面小组件", trailingText = "下一堂课", onClick = {
+                        val widgets = AppWidgetManager.getInstance(context)
+                        val requested = widgets.isRequestPinAppWidgetSupported &&
+                            widgets.requestPinAppWidget(ComponentName(context, LessonWidget::class.java), null, null)
+                        if (!requested) viewModel.postToast("长按桌面空白处，在小组件中选择「合大课表 · 下一堂课」")
+                    })
+                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsRow(title = "导出日历", trailingText = "本学期 · ICS",
+                        onClick = { confirmExport = true })
                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsRow(
                         title = "学期设置",
@@ -498,27 +532,12 @@ private fun SwitchSettingsRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val colors = AppTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+    SwitchRow(checked, onCheckedChange) {
+        Column {
             Text(title, fontSize = 16.sp, color = colors.textPrimary)
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             Text(subtitle, fontSize = 12.sp, color = colors.textSecondary)
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = colors.primary
-            )
-        )
     }
 }
 
@@ -535,7 +554,7 @@ private fun SettingsRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .pressFeedback(onClick)
             .padding(horizontal = 16.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -616,7 +635,7 @@ private fun EditProfileDialog(
                         major = major.trim()
                     )
                 )
-            }) { Text("保存", color = colors.primary, fontWeight = FontWeight.SemiBold) }
+            }) { Text("保存", color = colors.primaryDeep, fontWeight = FontWeight.SemiBold) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }

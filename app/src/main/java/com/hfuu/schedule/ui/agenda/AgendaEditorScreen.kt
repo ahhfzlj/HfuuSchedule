@@ -1,5 +1,16 @@
 package com.hfuu.schedule.ui.agenda
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import com.hfuu.schedule.ui.theme.FluidEase
+import com.hfuu.schedule.ui.theme.SwitchRow
+import com.hfuu.schedule.ui.theme.pressFeedback
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -45,8 +56,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -261,7 +270,7 @@ fun AgendaEditorScreen(
                             .then(
                                 if (isMasses) Modifier else Modifier.border(0.6.dp, colors.divider, RoundedCornerShape(12.dp))
                             )
-                            .clickable { handleSave() }
+                            .pressFeedback { handleSave() }
                             .padding(horizontal = 16.dp, vertical = 7.dp)
                     ) {
                         Text(
@@ -375,32 +384,17 @@ fun AgendaEditorScreen(
                 // 2. 全天 + 开始/结束时间卡片
                 ThemedCard(indexTag = if (isMasses) "TIME // 02" else null) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { isAllDay = !isAllDay }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        SwitchRow(
+                            checked = isAllDay,
+                            onChange = { next ->
+                                isAllDay = next
+                            },
+                            accent = if (isMasses) MassesCobalt else accentRose
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Schedule,
-                                    contentDescription = null,
-                                    tint = colors.textPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text("全天", fontSize = 15.5.sp, color = colors.textPrimary)
-                            }
-                            Switch(
-                                checked = isAllDay,
-                                onCheckedChange = { isAllDay = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = if (isMasses) MassesCobalt else accentRose
-                                )
-                            )
+                            Icon(Icons.Outlined.Schedule, contentDescription = null,
+                                tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("全天", fontSize = 15.5.sp, color = colors.textPrimary)
                         }
 
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
@@ -474,90 +468,46 @@ fun AgendaEditorScreen(
 
                 // 5. 倒计时提醒卡片
                 ThemedCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val next = !countdownEnabled
-                                countdownEnabled = next
-                                if (next) requestNotificationIfNeeded()
-                            }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.HourglassBottom,
-                                contentDescription = null,
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text("倒计时提醒", fontSize = 15.5.sp, color = colors.textPrimary)
-                                if (countdownEnabled) {
-                                    Text(
-                                        text = "将在日程页实时展示倒计时并到点提醒",
-                                        fontSize = 11.5.sp,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                            }
-                        }
-                        Switch(
+                    Column {
+                        SwitchRow(
                             checked = countdownEnabled,
-                            onCheckedChange = { next ->
+                            onChange = { next ->
                                 countdownEnabled = next
                                 if (next) requestNotificationIfNeeded()
                             },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = if (isMasses) MassesCrimson else accentRose
-                            )
-                        )
+                            accent = if (isMasses) MassesCrimson else accentRose
+                        ) {
+                            Icon(Icons.Outlined.HourglassBottom, contentDescription = null,
+                                tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("倒计时提醒", fontSize = 15.5.sp, color = colors.textPrimary)
+                        }
+                        RevealOptions(countdownEnabled) {
+                            Text("将在日程页实时展示倒计时并到点提醒", fontSize = 12.sp,
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(start = 46.dp, end = 16.dp, bottom = 14.dp))
+                        }
                     }
                 }
 
                 // 6. 普通提醒卡片
                 ThemedCard {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    val next = !reminderEnabled
-                                    reminderEnabled = next
-                                    if (next) requestNotificationIfNeeded()
-                                }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        SwitchRow(
+                            checked = reminderEnabled,
+                            onChange = { next ->
+                                reminderEnabled = next
+                                if (next) requestNotificationIfNeeded()
+                            },
+                            accent = if (isMasses) MassesCobalt else accentRose
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Notifications,
-                                    contentDescription = null,
-                                    tint = colors.textPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text("普通提醒", fontSize = 15.5.sp, color = colors.textPrimary)
-                            }
-                            Switch(
-                                checked = reminderEnabled,
-                                onCheckedChange = { next ->
-                                    reminderEnabled = next
-                                    if (next) requestNotificationIfNeeded()
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = if (isMasses) MassesCobalt else accentRose
-                                )
-                            )
+                            Icon(Icons.Outlined.Notifications, contentDescription = null,
+                                tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("普通提醒", fontSize = 15.5.sp, color = colors.textPrimary)
                         }
 
-                        if (reminderEnabled) {
+                        RevealOptions(reminderEnabled) {
                             HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                             val leadOptions = listOf(
                                 0 to "准时",
@@ -605,7 +555,7 @@ fun AgendaEditorScreen(
                                     text = "测试提醒音",
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = colors.primary,
+                                    color = colors.primaryDeep,
                                     modifier = Modifier
                                         .clickable {
                                             requestNotificationIfNeeded()
@@ -706,7 +656,7 @@ fun AgendaEditorScreen(
                         if (endDate.isBefore(picked)) endDate = picked
                     }
                     pickingStartDate = false
-                }) { Text("确定", color = colors.primary) }
+                }) { Text("确定", color = colors.primaryDeep) }
             },
             dismissButton = {
                 TextButton(onClick = { pickingStartDate = false }) { Text("取消", color = colors.textSecondary) }
@@ -730,7 +680,7 @@ fun AgendaEditorScreen(
                         endDate = if (picked.isBefore(startDate)) startDate else picked
                     }
                     pickingEndDate = false
-                }) { Text("确定", color = colors.primary) }
+                }) { Text("确定", color = colors.primaryDeep) }
             },
             dismissButton = {
                 TextButton(onClick = { pickingEndDate = false }) { Text("取消", color = colors.textSecondary) }
@@ -761,7 +711,7 @@ fun AgendaEditorScreen(
                         endTime = picked.plusHours(1)
                     }
                     pickingStartTime = false
-                }) { Text("确定", color = colors.primary) }
+                }) { Text("确定", color = colors.primaryDeep) }
             },
             dismissButton = {
                 TextButton(onClick = { pickingStartTime = false }) { Text("取消", color = colors.textSecondary) }
@@ -786,7 +736,7 @@ fun AgendaEditorScreen(
                 TextButton(onClick = {
                     endTime = LocalTime.of(state.hour, state.minute)
                     pickingEndTime = false
-                }) { Text("确定", color = colors.primary) }
+                }) { Text("确定", color = colors.primaryDeep) }
             },
             dismissButton = {
                 TextButton(onClick = { pickingEndTime = false }) { Text("取消", color = colors.textSecondary) }
@@ -822,10 +772,10 @@ fun AgendaEditorScreen(
                                 text = rule.label,
                                 fontSize = 15.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (active) colors.primary else colors.textPrimary
+                                color = if (active) colors.primaryDeep else colors.textPrimary
                             )
                             if (active) {
-                                Text("✓", color = colors.primary, fontWeight = FontWeight.Bold)
+                                Text("✓", color = colors.primaryDeep, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -948,7 +898,7 @@ private fun DateTimePickerRow(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.End
         ) {
             Box(
                 modifier = Modifier
@@ -957,7 +907,7 @@ private fun DateTimePickerRow(
                     .then(
                         if (isMasses) Modifier.border(0.8.dp, colors.border, chipShape) else Modifier
                     )
-                    .clickable(onClick = onDateClick)
+                    .pressFeedback(onDateClick)
                     .padding(horizontal = 11.dp, vertical = 7.dp)
             ) {
                 Text(
@@ -967,15 +917,19 @@ private fun DateTimePickerRow(
                     color = colors.textPrimary
                 )
             }
-            if (showTime) {
+            AnimatedVisibility(
+                visible = showTime,
+                enter = expandHorizontally(tween(260, easing = FluidEase), expandFrom = Alignment.End) + fadeIn(),
+                exit = shrinkHorizontally(tween(220, easing = FluidEase), shrinkTowards = Alignment.End) + fadeOut()
+            ) {
                 Box(
-                    modifier = Modifier
+                    modifier = Modifier.padding(start = 8.dp)
                         .clip(chipShape)
                         .background(colors.surfaceSubtle)
                         .then(
                             if (isMasses) Modifier.border(0.8.dp, colors.border, chipShape) else Modifier
                         )
-                        .clickable(onClick = onTimeClick)
+                        .pressFeedback(onTimeClick)
                         .padding(horizontal = 11.dp, vertical = 7.dp)
                 ) {
                     Text(
@@ -1017,5 +971,16 @@ private fun EditorOptionRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             trailingContent()
         }
+    }
+}
+
+@Composable
+private fun RevealOptions(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(tween(285, easing = FluidEase), expandFrom = Alignment.Top) + fadeIn(tween(180)),
+        exit = shrinkVertically(tween(240, easing = FluidEase), shrinkTowards = Alignment.Top) + fadeOut(tween(150))
+    ) {
+        Column(Modifier.fillMaxWidth()) { content() }
     }
 }

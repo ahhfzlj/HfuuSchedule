@@ -1,5 +1,26 @@
 package com.hfuu.schedule.ui.agenda
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import com.hfuu.schedule.ui.theme.selectionTrack
+import com.hfuu.schedule.data.model.SemesterConfig
+import androidx.compose.animation.core.animateFloatAsState
+import com.hfuu.schedule.ui.theme.SwitchSpring
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,7 +66,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -75,7 +95,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-private val AgendaRose = Color(0xFFE13C5E)
+private val AgendaRose = Color(0xFFC52C50)
 private val DAY_SHORT_CN = listOf("一", "二", "三", "四", "五", "六", "日")
 private val DAY_SHORT_EN = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
@@ -94,11 +114,15 @@ fun AgendaScreen(
     val metrics = AppTheme.metrics
     val isMasses = metrics.isMasses
 
-    val today = remember { LocalDate.now() }
-    var selectedDate by remember { mutableStateOf(today) }
-
-    // 每 30 秒刷新一次实时倒计时显示
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val today = java.time.Instant.ofEpochMilli(nowMillis).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    var selectedDate by rememberSaveable { mutableStateOf(today) }
+    var lastToday by rememberSaveable { mutableStateOf(today) }
+    LaunchedEffect(today) {
+        if (selectedDate == lastToday) selectedDate = today
+        lastToday = today
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000L)
@@ -131,6 +155,34 @@ fun AgendaScreen(
                 it.nextOccurrenceStartMillis(nowMillis) > nowMillis
         }.sortedBy { it.nextOccurrenceStartMillis(nowMillis) }.take(3)
     }
+
+    var pickingDate by rememberSaveable { mutableStateOf(false) }
+    var shortcuts by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    var listDate by rememberSaveable { mutableStateOf(selectedDate) }
+    LaunchedEffect(selectedDate) {
+        if (listDate != selectedDate) {
+            listState.scrollToItem(0)
+            listDate = selectedDate
+        }
+    }
+    if (pickingDate) AgendaCalendar(selectedDate, { selectedDate = it; pickingDate = false }) {
+        pickingDate = false
+    }
+    if (shortcuts) AlertDialog(
+        onDismissRequest = { shortcuts = false },
+        containerColor = colors.surface, shape = metrics.dialogShape,
+        text = {
+            AgendaShortcuts(onTagClick = {
+                shortcuts = false
+                onOpenAddAgenda(it, selectedDate.toString())
+            }, onTryClick = {
+                shortcuts = false
+                onOpenAddAgenda(null, selectedDate.toString())
+            })
+        },
+        confirmButton = { TextButton(onClick = { shortcuts = false }) { Text("取消") } }
+    )
 
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
     val weekdayCn = "周${DAY_SHORT_CN[selectedDate.dayOfWeek.value - 1]}"
@@ -170,7 +222,7 @@ fun AgendaScreen(
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MassesCrimson,
+                                    color = AppTheme.colors.accentCrimson,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(2.dp))
                                         .background(MassesCrimsonBg)
@@ -180,17 +232,20 @@ fun AgendaScreen(
                                 )
                                 Spacer(Modifier.width(4.dp))
                             }
+                            IconButton(onClick = { pickingDate = true }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Rounded.CalendarMonth, "跳转日期", tint = colors.primaryDeep)
+                            }
                             IconButton(
                                 onClick = { selectedDate = selectedDate.minusDays(1) },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Rounded.ChevronLeft, contentDescription = "前一天", tint = MassesInk)
+                                Icon(Icons.Rounded.ChevronLeft, contentDescription = "前一天", tint = AppTheme.colors.textPrimary)
                             }
                             IconButton(
                                 onClick = { selectedDate = selectedDate.plusDays(1) },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Rounded.ChevronRight, contentDescription = "后一天", tint = MassesInk)
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = "后一天", tint = AppTheme.colors.textPrimary)
                             }
                         }
                     }
@@ -225,15 +280,18 @@ fun AgendaScreen(
                             )
                             Spacer(Modifier.width(4.dp))
                         }
+                        IconButton(onClick = { pickingDate = true }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Rounded.CalendarMonth, "跳转日期", tint = colors.primaryDeep)
+                        }
                         IconButton(
                             onClick = { selectedDate = selectedDate.minusDays(1) },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Icon(Icons.Rounded.ChevronLeft, contentDescription = "前一天", tint = colors.textSecondary)
                         }
                         IconButton(
                             onClick = { selectedDate = selectedDate.plusDays(1) },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Icon(Icons.Rounded.ChevronRight, contentDescription = "后一天", tint = colors.textSecondary)
                         }
@@ -247,21 +305,21 @@ fun AgendaScreen(
             WeekDateStrip(
                 selectedDate = selectedDate,
                 today = today,
-                allEvents = allEvents,
+                allEvents = allEvents, courses = courses, semester = semester,
                 onSelectDate = { selectedDate = it }
             )
 
             Spacer(Modifier.height(12.dp))
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 88.dp)
             ) {
-                // 尚未创建任何日程时，完整呈现参照图1的「新增「日程」」引导卡片
                 if (allEvents.isEmpty()) {
                     item(key = "intro_card") {
-                        AgendaPromoCard(
+                        AgendaShortcuts(
                             onTagClick = { tag ->
                                 onOpenAddAgenda(tag, selectedDate.toString())
                             },
@@ -281,13 +339,15 @@ fun AgendaScreen(
                         )
                     }
                     items(upcomingCountdowns, key = { "cd_${it.id}" }) { event ->
-                        AgendaEventCard(
-                            event = event,
-                            nowMillis = nowMillis,
-                            showDatePrefix = true,
-                            onToggleCompleted = { viewModel.toggleAgendaEventCompleted(event) },
-                            onClick = { onOpenEditAgenda(event.id) }
-                        )
+                        Box(Modifier.animateItem()) {
+                            AgendaEventCard(
+                                event = event,
+                                nowMillis = nowMillis,
+                                showDatePrefix = true,
+                                onToggleCompleted = { viewModel.toggleAgendaEventCompleted(event) },
+                                onClick = { onOpenEditAgenda(event.id) }
+                            )
+                        }
                     }
                 }
 
@@ -300,13 +360,15 @@ fun AgendaScreen(
                         )
                     }
                     items(dayEvents, key = { "ev_${it.id}" }) { event ->
-                        AgendaEventCard(
-                            event = event,
-                            nowMillis = nowMillis,
-                            showDatePrefix = false,
-                            onToggleCompleted = { viewModel.toggleAgendaEventCompleted(event) },
-                            onClick = { onOpenEditAgenda(event.id) }
-                        )
+                        Box(Modifier.animateItem()) {
+                            AgendaEventCard(
+                                event = event,
+                                nowMillis = nowMillis,
+                                showDatePrefix = false,
+                                onToggleCompleted = { viewModel.toggleAgendaEventCompleted(event) },
+                                onClick = { onOpenEditAgenda(event.id) }
+                            )
+                        }
                     }
                 }
 
@@ -324,11 +386,13 @@ fun AgendaScreen(
                                 other.startSection <= course.endSection &&
                                 other.endSection >= course.startSection
                         }
-                        AgendaCourseCard(
-                            course = course,
-                            timeSlots = timeSlots,
-                            hasConflict = hasConflict
-                        )
+                        Box(Modifier.animateItem()) {
+                            AgendaCourseCard(
+                                course = course,
+                                timeSlots = timeSlots,
+                                hasConflict = hasConflict
+                            )
+                        }
                     }
                 }
 
@@ -354,13 +418,22 @@ fun AgendaScreen(
                                         text = "NO ACTIVE SCHEDULE // CLICK + TO CREATE",
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 10.sp,
-                                        color = MassesCobalt.copy(alpha = 0.55f)
+                                        color = AppTheme.colors.primaryDeep.copy(alpha = 0.55f)
                                     )
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+
+        if (allEvents.isNotEmpty()) {
+            Surface(onClick = { shortcuts = true },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 82.dp, bottom = 24.dp),
+                color = colors.surface, shape = metrics.pillShape, shadowElevation = 3.dp) {
+                Text("分类添加", fontSize = 14.sp, color = colors.primaryDeep,
+                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp))
             }
         }
 
@@ -390,7 +463,7 @@ fun AgendaScreen(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = "添加日程",
                 tint = if (isMasses) Color.White else AgendaRose,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(36.dp)
             )
             if (isMasses) {
                 Box(
@@ -409,12 +482,19 @@ private fun WeekDateStrip(
     selectedDate: LocalDate,
     today: LocalDate,
     allEvents: List<AgendaEventEntity>,
+    courses: List<CourseEntity>, semester: SemesterConfig,
     onSelectDate: (LocalDate) -> Unit
 ) {
     val colors = AppTheme.colors
     val isMasses = AppTheme.isMasses
-    val monday = remember(selectedDate) {
-        selectedDate.with(DayOfWeek.MONDAY)
+    val monday = selectedDate.with(DayOfWeek.MONDAY)
+    val markers = remember(monday, courses, allEvents, semester) {
+        List(7) { index ->
+            val day = monday.plusDays(index.toLong())
+            val week = semester.weekForDate(day)
+            val lesson = week != null && courses.any { it.dayOfWeek == index + 1 && it.isInWeek(week) }
+            lesson to allEvents.any { it.occursOn(day) }
+        }
     }
 
     Row(
@@ -426,39 +506,34 @@ private fun WeekDateStrip(
                 if (isMasses) Modifier.border(1.dp, colors.border, RoundedCornerShape(2.dp))
                 else Modifier
             )
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(6.dp)
+            .selectionTrack(selectedDate.dayOfWeek.value - 1, 7,
+                if (isMasses) colors.primaryLight else AgendaRose.copy(alpha = .12f)) {
+                onSelectDate(monday.plusDays(it.toLong()))
+            },
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         for (i in 0..6) {
             val date = monday.plusDays(i.toLong())
             val selected = date == selectedDate
             val isToday = date == today
-            val hasEvent = allEvents.any { it.occursOn(date) }
-
-            val bg = when {
-                selected && isMasses -> MassesCobalt
-                selected -> AgendaRose
-                isToday && isMasses -> MassesCobaltLight
-                isToday -> AgendaRose.copy(alpha = 0.1f)
-                else -> Color.Transparent
-            }
-            val dayColor = when {
-                selected -> Color.White.copy(alpha = 0.9f)
-                else -> colors.textTertiary
-            }
-            val numColor = when {
-                selected -> Color.White
-                isToday && isMasses -> MassesCobalt
-                isToday -> AgendaRose
-                else -> colors.textPrimary
+            val (hasCourse, hasEvent) = markers[i]
+            val accent = if (isMasses) MassesCobalt else AgendaRose
+            val dayColor = if (selected) accent else colors.textTertiary
+            val numColor = if (selected || isToday) accent else colors.textPrimary
+            val description = buildString {
+                append("${date.monthValue}月${date.dayOfMonth}日")
+                if (isToday) append("，今天")
+                if (hasCourse) append("，有课")
+                if (hasEvent) append("，有日程")
             }
 
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(if (isMasses) 2.dp else 10.dp))
-                    .background(bg)
-                    .clickable { onSelectDate(date) }
+                    .semantics { contentDescription = description }
+                    .selectable(selected, role = Role.Tab) { onSelectDate(date) }
                     .padding(vertical = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -476,159 +551,48 @@ private fun WeekDateStrip(
                     color = numColor
                 )
                 Spacer(Modifier.height(2.dp))
-                Box(
-                    modifier = Modifier
-                        .size(4.dp)
-                        .clip(if (isMasses) RoundedCornerShape(0.dp) else CircleShape)
-                        .background(
-                            when {
-                                !hasEvent -> Color.Transparent
-                                selected -> Color.White
-                                isMasses -> MassesCrimson
-                                else -> AgendaRose
-                            }
-                        )
-                )
+                Row(Modifier.height(5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val dot = if (isMasses) RoundedCornerShape(0.dp) else CircleShape
+                    if (hasCourse) Box(Modifier.size(5.dp).background(colors.primary, dot))
+                    if (hasEvent) Box(Modifier.size(5.dp).background(colors.accentCrimson, dot))
+                }
             }
         }
     }
 }
 
-/**
- * 参照图1的「新增「日程」」彩色标签云引导卡片（同时完美适配拾光极简与众生行迹）
- */
 @Composable
-private fun AgendaPromoCard(
+private fun AgendaShortcuts(
     onTagClick: (AgendaTag) -> Unit,
     onTryClick: () -> Unit
 ) {
     val colors = AppTheme.colors
     val isMasses = AppTheme.isMasses
 
-    val row1 = listOf(AgendaTag.CLASS_TIME, AgendaTag.EXAM_DATE)
-    val row2 = listOf(AgendaTag.HOMEWORK, AgendaTag.STUDY_TASK, AgendaTag.CLASS_DINNER)
-    val row3 = listOf(AgendaTag.MOVIE, AgendaTag.SHOW)
+    val shortcuts = listOf(AgendaTag.CLASS_TIME, AgendaTag.EXAM_DATE, AgendaTag.HOMEWORK,
+        AgendaTag.STUDY_TASK, AgendaTag.CLASS_DINNER, AgendaTag.MOVIE, AgendaTag.SHOW)
 
-    ThemedCard(
-        accentColor = if (isMasses) MassesCobalt else null,
-        indexTag = if (isMasses) "NEW // AGENDA ↵/" else null
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 上半区：彩色标签云
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        brush = if (isMasses) {
-                            Brush.linearGradient(
-                                listOf(
-                                    MassesCobaltLight.copy(alpha = 0.55f),
-                                    Color.White,
-                                    MassesCrimsonBg.copy(alpha = 0.35f)
-                                )
-                            )
-                        } else {
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0xFFFFF1F4),
-                                    Color(0xFFFFF9F2),
-                                    Color.White
-                                )
-                            )
-                        }
-                    )
-                    .padding(horizontal = 14.dp, vertical = 20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("快速添加", color = colors.textPrimary, fontSize = 16.sp,
+                fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("自定义 ＋", fontSize = 14.sp, color = colors.primaryDeep,
+                modifier = Modifier.clickable(onClick = onTryClick).padding(8.dp))
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            shortcuts.forEach { tag ->
+                Row(
+                    Modifier.clip(AppTheme.metrics.smallCardShape)
+                        .background(if (isMasses) colors.surface else Color(tag.chipBgHex))
+                        .clickable { onTagClick(tag) }
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf(row1, row2, row3).forEach { tagRow ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            tagRow.forEach { tag ->
-                                val chipShape = RoundedCornerShape(if (isMasses) 2.dp else 10.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .clip(chipShape)
-                                        .background(if (isMasses) Color.White else Color(tag.chipBgHex))
-                                        .then(
-                                            if (isMasses) {
-                                                Modifier.border(
-                                                    width = 0.9.dp,
-                                                    color = Color(tag.dotColorHex).copy(alpha = 0.55f),
-                                                    shape = chipShape
-                                                )
-                                            } else Modifier
-                                        )
-                                        .clickable { onTagClick(tag) }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (isMasses) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(5.dp)
-                                                    .background(Color(tag.dotColorHex))
-                                            )
-                                            Spacer(Modifier.width(5.dp))
-                                        }
-                                        Text(
-                                            text = tag.label,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (isMasses) MassesInk else Color(tag.chipTextHex)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 下半区：标题 + 副标题 + 去试试按钮
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.surface)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "新增「日程」",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = "随时随地添加日程，设置提醒",
-                        fontSize = 12.5.sp,
-                        color = colors.textSecondary
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(if (isMasses) 2.dp else 10.dp))
-                        .background(if (isMasses) MassesCrimson else AgendaRose)
-                        .clickable(onClick = onTryClick)
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (isMasses) "去试试 ↵" else "去试试",
-                        fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
-                    )
+                    Box(Modifier.size(7.dp).background(Color(tag.dotColorHex), AppTheme.metrics.pillShape))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tag.label, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        color = if (isMasses) colors.ink else Color(tag.chipTextHex))
                 }
             }
         }
@@ -657,7 +621,7 @@ private fun AgendaSectionTitle(title: String, englishCode: String) {
                 text = englishCode,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 9.5.sp,
-                color = MassesCobalt
+                color = AppTheme.colors.primaryDeep
             )
         }
     }
@@ -694,16 +658,21 @@ private fun AgendaEventCard(
                 ),
             verticalAlignment = Alignment.Top
         ) {
-            // 完成勾选按钮
-            Icon(
-                imageVector = if (event.isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                contentDescription = "标记完成",
-                tint = if (event.isCompleted) colors.success else dotColor,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(22.dp)
-                    .clickable(onClick = onToggleCompleted)
-            )
+            val completion = animateFloatAsState(if (event.isCompleted) 1f else 0f,
+                SwitchSpring, label = "event completion")
+            Box(Modifier.size(32.dp).clip(CircleShape)
+                .semantics { contentDescription = "日程完成状态" }
+                .toggleable(event.isCompleted, role = Role.Checkbox) { onToggleCompleted() },
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.RadioButtonUnchecked, null, tint = dotColor,
+                    modifier = Modifier.size(24.dp).graphicsLayer { alpha = 1f - completion.value })
+                Icon(Icons.Rounded.CheckCircle, null, tint = colors.success,
+                    modifier = Modifier.size(24.dp).graphicsLayer {
+                        alpha = completion.value
+                        scaleX = .65f + .35f * completion.value
+                        scaleY = scaleX
+                    })
+            }
 
             Spacer(Modifier.width(10.dp))
 
@@ -807,7 +776,7 @@ private fun AgendaEventCard(
                                 Icon(
                                     imageVector = Icons.Outlined.HourglassBottom,
                                     contentDescription = null,
-                                    tint = if (isMasses) MassesCrimson else AgendaRose,
+                                    tint = if (isMasses) AppTheme.colors.accentCrimson else AgendaRose,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Spacer(Modifier.width(3.dp))
@@ -816,7 +785,7 @@ private fun AgendaEventCard(
                                     fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isMasses) MassesCrimson else AgendaRose
+                                    color = if (isMasses) AppTheme.colors.accentCrimson else AgendaRose
                                 )
                             }
                         }
@@ -836,14 +805,14 @@ private fun AgendaEventCard(
                                 Icon(
                                     imageVector = Icons.Outlined.NotificationsActive,
                                     contentDescription = null,
-                                    tint = colors.primary,
+                                    tint = colors.primaryDeep,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Spacer(Modifier.width(3.dp))
                                 Text(
                                     text = remindLabel,
                                     fontSize = 11.sp,
-                                    color = colors.primary,
+                                    color = colors.primaryDeep,
                                     fontWeight = FontWeight.Medium
                                 )
                             }
@@ -959,4 +928,25 @@ private fun AgendaCourseCard(
             }
         }
     }
+}
+
+internal fun calendarDay(utcMillis: Long): LocalDate =
+    java.time.Instant.ofEpochMilli(utcMillis).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AgendaCalendar(selected: LocalDate, select: (LocalDate) -> Unit, dismiss: () -> Unit) {
+    val picker = rememberDatePickerState(
+        initialSelectedDateMillis = selected.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli(),
+        yearRange = minOf(1900, selected.year)..maxOf(2100, selected.year)
+    )
+    DatePickerDialog(
+        onDismissRequest = dismiss,
+        confirmButton = {
+            TextButton(enabled = picker.selectedDateMillis != null, onClick = {
+                picker.selectedDateMillis?.let { select(calendarDay(it)) }
+            }) { Text("前往") }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("取消") } }
+    ) { DatePicker(state = picker) }
 }

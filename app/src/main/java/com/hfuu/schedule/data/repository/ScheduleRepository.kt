@@ -1,5 +1,12 @@
 package com.hfuu.schedule.data.repository
 
+import androidx.room.withTransaction
+import com.hfuu.schedule.data.model.Archive
+import com.hfuu.schedule.data.model.Personal
+import com.hfuu.schedule.reminder.ClassBell
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.content.Context
 import com.hfuu.schedule.data.local.AppDatabase
 import com.hfuu.schedule.data.local.PreferencesManager
@@ -33,6 +40,49 @@ class ScheduleRepository(context: Context) {
     private val secureStore = SecureAccountStore(context)
     private val chaoxingClient = ChaoxingApiClient()
 
+    val personalFlow = prefs.personalFlow
+
+    suspend fun savePersonal(value: Personal) {
+        prefs.savePersonal(value)
+        com.hfuu.schedule.LessonWidget.refresh(appContext)
+        ClassBell.refresh(appContext)
+    }
+
+    suspend fun moveWeek(original: CourseEntity, week: Int, edited: CourseEntity) {
+        courseDao.moveWeek(original, week, edited)
+        ClassBell.refresh(appContext)
+    }
+
+    suspend fun snapshot(): Archive = db.withTransaction {
+        Archive(1, semesterConfigFlow.first(), timeSlotsFlow.first(), courseDao.snapshot(),
+            memoDao.snapshot(), agendaDao.snapshot(), studyDao.snapshot().map { it.copy(actionUrl = "") },
+            userProfileFlow.first(), uiStyleFlow.first().id, personalFlow.first(),
+            hideWeekendsFlow.first(), memoEnabledFlow.first(), startInAgendaFlow.first())
+    }
+
+    suspend fun restore(a: Archive) = seedLock.withLock {
+        a.checked()
+        val old = snapshot()
+        try {
+            db.withTransaction {
+                courseDao.replaceAll(a.courses)
+                studyDao.replaceAll(a.tasks)
+                memoDao.deleteAll()
+                a.memos.forEach { memoDao.insert(it) }
+                agendaDao.deleteAll()
+                a.events.forEach { agendaDao.insert(it) }
+                prefs.restoreSettings(a)
+            }
+        } catch (e: Exception) {
+            prefs.restoreSettings(old)
+            throw e
+        }
+        old.events.forEach { AgendaReminderScheduler.cancel(appContext, it.id) }
+        a.events.forEach { AgendaReminderScheduler.scheduleOrCancel(appContext, it) }
+        ClassBell.refresh(appContext)
+        com.hfuu.schedule.LessonWidget.refresh(appContext)
+    }
+
     val coursesFlow: Flow<List<CourseEntity>> = courseDao.observeAllCourses()
     val studyTasksFlow: Flow<List<StudyTaskEntity>> = studyDao.observeAllTasks()
     val memosFlow: Flow<List<ScheduleMemoEntity>> = memoDao.observeAllMemos()
@@ -48,12 +98,13 @@ class ScheduleRepository(context: Context) {
 
     fun getStartInAgendaSync(): Boolean = prefs.getStartInAgendaSync()
 
-    suspend fun ensureSeedDataIfEmpty() {
-        if (courseDao.count() == 0) {
-            courseDao.insertAll(HfuuDefaults.demoCourses)
-        }
-        if (studyDao.count() == 0) {
-            studyDao.insertAll(HfuuDefaults.demoStudyTasks())
+    private val seedLock = Mutex()
+
+    suspend fun ensureSeedDataIfEmpty() = seedLock.withLock {
+        if (!prefs.coursesInitialized.first()) {
+            if (courseDao.count() == 0) courseDao.insertAll(HfuuDefaults.demoCourses)
+            if (studyDao.count() == 0) studyDao.insertAll(HfuuDefaults.demoStudyTasks())
+            prefs.markCoursesInitialized()
         }
     }
 
@@ -63,10 +114,12 @@ class ScheduleRepository(context: Context) {
         } else {
             courseDao.update(course)
         }
+        ClassBell.refresh(appContext)
     }
 
     suspend fun deleteCourse(course: CourseEntity) {
         courseDao.delete(course)
+        ClassBell.refresh(appContext)
     }
 
     suspend fun importFromJwxtJson(rawJson: String): Result<JwxtImportResult> {
@@ -74,6 +127,7 @@ class ScheduleRepository(context: Context) {
         parsed.onSuccess { result ->
             if (result.courses.isNotEmpty()) {
                 courseDao.replaceAll(result.courses)
+                ClassBell.refresh(appContext)
             }
             val now = System.currentTimeMillis()
             prefs.updateAccountState {
@@ -183,10 +237,12 @@ class ScheduleRepository(context: Context) {
 
     suspend fun saveTimeSlots(slots: List<TimeSlot>) {
         prefs.saveTimeSlots(slots)
+        ClassBell.refresh(appContext)
     }
 
     suspend fun resetDefaultTimeSlots() {
         prefs.saveTimeSlots(HfuuDefaults.defaultTimeSlots)
+        ClassBell.refresh(appContext)
     }
 
     suspend fun saveUserProfile(profile: UserProfile) {
@@ -195,6 +251,7 @@ class ScheduleRepository(context: Context) {
 
     suspend fun saveSemesterConfig(config: SemesterConfig) {
         prefs.saveSemesterConfig(config)
+        ClassBell.refresh(appContext)
     }
 
     suspend fun setHideWeekends(hide: Boolean) {
@@ -262,8 +319,10 @@ class ScheduleRepository(context: Context) {
         courseDao.deleteAll()
         studyDao.deleteAll()
         memoDao.deleteAll()
+        agendaEventsFlow.first().forEach { AgendaReminderScheduler.cancel(appContext, it.id) }
         agendaDao.deleteAll()
         prefs.clearAll()
+        ClassBell.refresh(appContext)
         ensureSeedDataIfEmpty()
     }
 }

@@ -32,3 +32,8 @@ Thumbs.db
 # Keystore / Secrets
 *.jks
 *.keystore
+
+# Local release archives and personal backups
+/HfuuSchedule-*-source.zip
+/合大课表-*.json
+/合大课表-*.ics
