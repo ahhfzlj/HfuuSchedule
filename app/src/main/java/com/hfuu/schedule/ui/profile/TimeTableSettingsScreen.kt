@@ -143,15 +143,17 @@ fun TimeTableSettingsScreen(
                             OutlinedButton(
                                 onClick = {
                                     val nextSection = editableSlots.size + 1
-                                    if (nextSection <= 14) {
-                                        val prevEnd = editableSlots.lastOrNull()?.endTime ?: "20:10"
-                                        val startMin = TimeSlot.parseMinutes(prevEnd) + 10
-                                        val endMin = startMin + 45
+                                    val prevEnd = editableSlots.lastOrNull()?.endTime
+                                    val startMin = prevEnd?.takeIf(TimeSlot::isValidTime)
+                                        ?.let { TimeSlot.parseMinutes(it) + 10 }
+                                    if (nextSection <= 14 && startMin != null &&
+                                        startMin + 45 <= 23 * 60 + 59
+                                    ) {
                                         editableSlots.add(
                                             TimeSlot(
                                                 section = nextSection,
                                                 startTime = TimeSlot.formatMinutes(startMin),
-                                                endTime = TimeSlot.formatMinutes(endMin)
+                                                endTime = TimeSlot.formatMinutes(startMin + 45)
                                             )
                                         )
                                     }
@@ -166,8 +168,11 @@ fun TimeTableSettingsScreen(
                                 onClick = {
                                     // 统一将每节课时长设为 45 分钟（保持开始时间不变）
                                     val updated = editableSlots.map { slot ->
+                                        if (!TimeSlot.isValidTime(slot.startTime)) return@map slot
                                         val startM = TimeSlot.parseMinutes(slot.startTime)
-                                        slot.copy(endTime = TimeSlot.formatMinutes(startM + 45))
+                                        if (startM + 45 <= 23 * 60 + 59) {
+                                            slot.copy(endTime = TimeSlot.formatMinutes(startM + 45))
+                                        } else slot
                                     }
                                     editableSlots.clear()
                                     editableSlots.addAll(updated)
@@ -289,8 +294,7 @@ private fun TimeSlotEditDialog(
     val metrics = AppTheme.metrics
     var start by remember { mutableStateOf(slot.startTime) }
     var end by remember { mutableStateOf(slot.endTime) }
-    val validRegex = Regex("""^([01]\d|2[0-3]):[0-5]\d$""")
-    val isValid = validRegex.matches(start.trim()) && validRegex.matches(end.trim())
+    val isValid = TimeSlot.isValidRange(start, end)
 
     AlertDialog(
         onDismissRequest = onDismiss,

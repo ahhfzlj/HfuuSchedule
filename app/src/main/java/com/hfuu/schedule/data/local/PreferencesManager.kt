@@ -87,7 +87,8 @@ class PreferencesManager(private val context: Context) {
 
     private val personalKey = stringPreferencesKey("personal_v1")
     val personalFlow = context.appDataStore.data.map { p ->
-        p[personalKey]?.let { json.decodeFromString<Personal>(it) } ?: Personal()
+        val raw = p[personalKey] ?: return@map Personal()
+        runCatching { json.decodeFromString<Personal>(raw) }.getOrDefault(Personal())
     }
 
     suspend fun savePersonal(value: Personal) {

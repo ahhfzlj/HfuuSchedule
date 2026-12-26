@@ -15,6 +15,14 @@ data class TimeSlot(
     }
 
     companion object {
+        private val HHMM_REGEX = Regex("""^([01]\d|2[0-3]):[0-5]\d$""")
+
+        fun isValidTime(hhmm: String): Boolean = HHMM_REGEX.matches(hhmm.trim())
+
+        fun isValidRange(start: String, end: String): Boolean =
+            isValidTime(start) && isValidTime(end) &&
+                parseMinutes(start.trim()) < parseMinutes(end.trim())
+
         fun parseMinutes(hhmm: String): Int {
             val parts = hhmm.split(":")
             val h = parts.getOrNull(0)?.toIntOrNull() ?: 8

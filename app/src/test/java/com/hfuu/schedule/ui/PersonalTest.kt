@@ -59,6 +59,41 @@ class PersonalTest {
         assertEquals(archive, decodeBackup(encodeBackup(archive).inputStream()))
     }
 
+    @Test fun timeSlotValidationRejectsMalformedAndInvertedRanges() {
+        assertTrue(TimeSlot.isValidRange("08:20", "09:05"))
+        assertFalse(TimeSlot.isValidRange("10:00", "09:00"))
+        assertFalse(TimeSlot.isValidRange("08:20", "08:20"))
+        assertFalse(TimeSlot.isValidRange("24:00", "25:00"))
+        assertFalse(TimeSlot.isValidRange("8:20", "09:05"))
+    }
+
+    @Test fun monthlyRepeatKeepsOriginalDayAfterShortMonth() {
+        val zone = ZoneOffset.UTC
+        val start = java.time.LocalDateTime.of(2026, 1, 31, 9, 0)
+            .atZone(zone).toInstant().toEpochMilli()
+        val event = AgendaEventEntity(1, "月会", startMillis = start,
+            endMillis = start + 3_600_000, repeatRule = AgendaRepeatRule.MONTHLY.name)
+        val afterFebruary = java.time.LocalDateTime.of(2026, 2, 28, 10, 0)
+            .atZone(zone).toInstant().toEpochMilli()
+        val expected = java.time.LocalDateTime.of(2026, 3, 31, 9, 0)
+            .atZone(zone).toInstant().toEpochMilli()
+        assertEquals(expected, event.nextOccurrenceStartMillis(afterFebruary, zone))
+    }
+
+    @Test fun reminderTriggerFollowsExplicitOccurrenceAndSkipsCompleted() {
+        val zone = ZoneOffset.UTC
+        val start = java.time.LocalDateTime.of(2026, 12, 29, 19, 0)
+            .atZone(zone).toInstant().toEpochMilli()
+        val event = AgendaEventEntity(1, "考试", startMillis = start,
+            endMillis = start + 3_600_000, repeatRule = AgendaRepeatRule.WEEKLY.name,
+            reminderEnabled = true, reminderMinutesBefore = 15)
+        val now = start - 60 * 60_000L
+        assertEquals(start - 15 * 60_000L, event.reminderTriggerMillis(now))
+        val nextOccurrence = start + 7 * 24 * 3_600_000L
+        assertEquals(nextOccurrence - 15 * 60_000L, event.reminderTriggerFor(nextOccurrence, start + 1000))
+        assertNull(event.copy(isCompleted = true).reminderTriggerMillis(now))
+    }
+
     @Test fun damagedOrUnsupportedBackupsAreRejected() {
         for (invalid in listOf(archive.copy(version = 9), archive.copy(courses = listOf(course, course)),
             archive.copy(slots = emptyList()), archive.copy(semester = term.copy(totalWeeks = 0)),

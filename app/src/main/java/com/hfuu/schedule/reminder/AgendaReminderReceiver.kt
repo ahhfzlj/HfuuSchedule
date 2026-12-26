@@ -17,8 +17,13 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.hfuu.schedule.HfuuScheduleApp
 import com.hfuu.schedule.MainActivity
 import com.hfuu.schedule.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class AgendaReminderReceiver : BroadcastReceiver() {
 
@@ -28,6 +33,28 @@ class AgendaReminderReceiver : BroadcastReceiver() {
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "日程提醒" }
         val subtitle = intent.getStringExtra(EXTRA_SUBTITLE).orEmpty().ifBlank { "你有一项日程即将开始" }
         deliverNotification(context, eventId, title, subtitle)
+
+        val occurrenceStart = intent.getLongExtra(EXTRA_OCCURRENCE_START, 0L)
+        if (eventId > 0L && occurrenceStart > 0L) {
+            scheduleNextOccurrence(context, eventId, occurrenceStart)
+        }
+    }
+
+    private fun scheduleNextOccurrence(context: Context, eventId: Long, occurrenceStart: Long) {
+        val app = context.applicationContext as? HfuuScheduleApp ?: return
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val event = app.repository.agendaEventsFlow.first().firstOrNull { it.id == eventId }
+                if (event != null) {
+                    AgendaReminderScheduler.scheduleNextAfterOccurrence(app, event, occurrenceStart)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AgendaReminder", "Could not schedule next occurrence", e)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
     companion object {
@@ -36,6 +63,7 @@ class AgendaReminderReceiver : BroadcastReceiver() {
         const val EXTRA_EVENT_ID = "extra_event_id"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_SUBTITLE = "extra_subtitle"
+        const val EXTRA_OCCURRENCE_START = "extra_occurrence_start"
 
         private val VIBRATION_PATTERN = longArrayOf(0L, 350L, 180L, 350L)
 

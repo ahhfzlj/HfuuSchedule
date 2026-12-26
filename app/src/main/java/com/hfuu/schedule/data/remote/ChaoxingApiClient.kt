@@ -16,14 +16,17 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
-import java.time.LocalDate
+import org.jsoup.nodes.Element
+import java.net.URLDecoder
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 data class ChaoxingCourseInfo(
@@ -45,6 +48,42 @@ data class ChaoxingSyncResult(
     val tasks: List<StudyTaskEntity>,
     val message: String
 )
+
+private class ChaoxingAuthException(message: String) : Exception(message)
+
+/**
+ * 全校考试表（exam-ans/exam/test/examcode/examlist）的一行。
+ * 该接口返回的是全校/全账号考试表，列序为 序号/名称/时间/时长/考试状态/作答状态/分数/方式，
+ * 必须从行内链接的 refer 参数取 courseId/classId 后再归属到具体课程，不能直接按当前课程贴标签。
+ */
+internal data class ChaoxingSchoolExam(
+    val title: String,
+    val courseId: String,
+    val classId: String,
+    val examId: String,
+    val actionUrl: String,
+    val deadlineMillis: Long,
+    val stateLabel: String
+) {
+    fun toStudyTask(courses: List<ChaoxingCourseInfo>): StudyTaskEntity? {
+        if (courseId.isBlank()) return null
+        val course = courses.firstOrNull { it.courseId == courseId && (classId.isBlank() || it.classId == classId) }
+            ?: courses.firstOrNull { it.courseId == courseId }
+            ?: return null
+        val resolvedExamId = examId.ifBlank { title.hashCode().toString() }
+        return StudyTaskEntity(
+            id = "exam_${course.courseId}_${course.classId}_$resolvedExamId",
+            type = StudyTaskType.EXAM.name,
+            title = title,
+            courseName = course.name,
+            courseId = course.courseId,
+            classId = course.classId,
+            deadlineMillis = deadlineMillis,
+            actionUrl = actionUrl,
+            extraInfo = stateLabel
+        )
+    }
+}
 
 /**
  * 超星学习通直连同步客户端：
@@ -75,24 +114,35 @@ class ChaoxingApiClient {
             val courses = fetchCourses(cookie)
             val semaphore = Semaphore(4)
 
-            val allTasks = coroutineScope {
+            val perCourseTasks = coroutineScope {
                 courses.take(40).mapIndexed { index, course ->
                     async(Dispatchers.IO) {
                         semaphore.withPermit {
                             if (index > 0) delay(80L)
                             val list = mutableListOf<StudyTaskEntity>()
-                            val tokens = runCatching { fetchCourseTokens(cookie, course) }
+                            val tokens = runCatchingNonAuth { fetchCourseTokens(cookie, course) }
                                 .getOrDefault(CourseTokens())
-                            runCatching { list += fetchActiveSignIns(cookie, course) }
-                            runCatching { list += fetchPendingWorks(cookie, course, tokens) }
-                            runCatching { list += fetchPendingExams(cookie, course, tokens) }
+                            runCatchingNonAuth { list += fetchActiveSignIns(cookie, course) }
+                            runCatchingNonAuth { list += fetchPendingWorks(cookie, course, tokens) }
+                            runCatchingNonAuth { list += fetchPendingExams(cookie, course, tokens) }
                             list
                         }
                     }
                 }.awaitAll().flatten()
             }
 
-            val deduped = allTasks
+            // 全校考试表只请求一次，再按行内 courseId 归属到对应课程，避免把同一行复制到每门课。
+            val schoolExamTasks = runCatchingNonAuth { fetchSchoolExams(cookie, courses) }
+                .getOrDefault(emptyList())
+            val perCourseExamKeys = perCourseTasks
+                .filter { it.taskType() == StudyTaskType.EXAM }
+                .map { "${it.courseId}|${it.classId}|${it.title.trim()}" }
+                .toSet()
+            val merged = perCourseTasks + schoolExamTasks.filter {
+                "${it.courseId}|${it.classId}|${it.title.trim()}" !in perCourseExamKeys
+            }
+
+            val deduped = merged
                 .distinctBy { it.id }
                 .sortedBy { it.sortKeyMillis() }
 
@@ -112,6 +162,7 @@ class ChaoxingApiClient {
             .build()
 
         val body = client.newCall(req).execute().use { resp ->
+            if (isLoginResponse(resp)) throw ChaoxingAuthException("学习通登录已失效，请重新登录")
             if (!resp.isSuccessful) error("获取学习通课程失败: HTTP ${resp.code}")
             resp.body?.string().orEmpty()
         }
@@ -188,6 +239,7 @@ class ChaoxingApiClient {
             .build()
 
         val body = client.newCall(req).execute().use { resp ->
+            if (isLoginResponse(resp)) throw ChaoxingAuthException("学习通登录已失效，请重新登录")
             if (!resp.isSuccessful) return emptyList()
             resp.body?.string().orEmpty()
         }
@@ -288,11 +340,12 @@ class ChaoxingApiClient {
             .build()
 
         val html = client.newCall(req).execute().use { resp ->
+            if (isLoginResponse(resp)) throw ChaoxingAuthException("学习通登录已失效，请重新登录")
             if (!resp.isSuccessful) return emptyList()
             resp.body?.string().orEmpty()
         }
 
-        val candidates = parseWorkListHtml(html, course, url, now)
+        val candidates = parseWorkListHtml(html, course, now)
         // 对列表页没有“剩余时间”的未交作业（parsedDeadline == 0L）做二次详情核验，
         // 精准剔除“未提交但已截止/已过期”的历史作业，同时保留真正开放的无截止时间作业。
         return candidates.mapNotNull { task ->
@@ -376,7 +429,9 @@ class ChaoxingApiClient {
     }
 
     /**
-     * 拉取待办考试：优先 mooc2/exam/list (带 examEnc)，同时兼容 exam-ans/exam/test/examcode/examlist
+     * 拉取单门课程的考试列表（mooc2/exam/list）。
+     * 注意：exam-ans/exam/test/examcode/examlist 是全校考试表，由 [fetchSchoolExams] 单独请求一次，
+     * 不能再作为单课程接口的兜底，否则会把同一行考试复制到每门课程。
      */
     private fun fetchPendingExams(
         cookie: String,
@@ -384,48 +439,73 @@ class ChaoxingApiClient {
         tokens: CourseTokens
     ): List<StudyTaskEntity> {
         val now = System.currentTimeMillis()
-        val urls = listOf(
-            buildString {
-                append("https://mooc1.chaoxing.com/mooc2/exam/list")
-                append("?courseId=${course.courseId}")
-                append("&classId=${course.classId}")
-                append("&cpi=${course.cpi}")
-                append("&ut=s")
-                append("&t=$now")
-                if (tokens.openc.isNotBlank()) append("&openc=${tokens.openc}")
-                if (tokens.examEnc.isNotBlank()) append("&enc=${tokens.examEnc}")
-                if (tokens.stuEnc.isNotBlank()) append("&stuenc=${tokens.stuEnc}")
-            },
-            buildString {
-                append("https://mooc1-api.chaoxing.com/exam-ans/exam/test/examcode/examlist")
-                append("?courseId=${course.courseId}")
-                append("&classId=${course.classId}")
-                append("&cpi=${course.cpi}")
-                append("&ut=s")
-                if (tokens.examEnc.isNotBlank()) append("&enc=${tokens.examEnc}")
-            }
-        )
-
-        for (url in urls) {
-            val req = Request.Builder()
-                .url(url)
-                .header("Cookie", cookie)
-                .header("User-Agent", webUserAgent)
-                .header("Referer", "https://mooc1.chaoxing.com/")
-                .build()
-
-            val html = runCatching {
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) "" else resp.body?.string().orEmpty()
-                }
-            }.getOrDefault("")
-            if (html.isBlank()) continue
-
-            val parsed = parseExamListHtml(html, course, url, now)
-            if (parsed.isNotEmpty()) return parsed
+        val url = buildString {
+            append("https://mooc1.chaoxing.com/mooc2/exam/list")
+            append("?courseId=${course.courseId}")
+            append("&classId=${course.classId}")
+            append("&cpi=${course.cpi}")
+            append("&ut=s")
+            append("&t=$now")
+            if (tokens.openc.isNotBlank()) append("&openc=${tokens.openc}")
+            if (tokens.examEnc.isNotBlank()) append("&enc=${tokens.examEnc}")
+            if (tokens.stuEnc.isNotBlank()) append("&stuenc=${tokens.stuEnc}")
         }
-        return emptyList()
+
+        val req = Request.Builder()
+            .url(url)
+            .header("Cookie", cookie)
+            .header("User-Agent", webUserAgent)
+            .header("Referer", "https://mooc1.chaoxing.com/")
+            .build()
+
+        val html = client.newCall(req).execute().use { resp ->
+            if (isLoginResponse(resp)) throw ChaoxingAuthException("学习通登录已失效，请重新登录")
+            if (!resp.isSuccessful) return emptyList()
+            resp.body?.string().orEmpty()
+        }
+        if (html.isBlank()) return emptyList()
+        return parseExamListHtml(html, course, now)
     }
+
+    /**
+     * 拉取全校考试表（全账号一次请求），解析后按行内 courseId/classId 归属到已同步课程。
+     */
+    private fun fetchSchoolExams(
+        cookie: String,
+        courses: List<ChaoxingCourseInfo>
+    ): List<StudyTaskEntity> {
+        if (courses.isEmpty()) return emptyList()
+        val now = System.currentTimeMillis()
+        val anchor = courses.first()
+        val url = "https://mooc1-api.chaoxing.com/exam-ans/exam/test/examcode/examlist" +
+            "?edition=1&nohead=0" +
+            "&courseId=${anchor.courseId}&classId=${anchor.classId}&cpi=${anchor.cpi}&ut=s"
+
+        val req = Request.Builder()
+            .url(url)
+            .header("Cookie", cookie)
+            .header("User-Agent", webUserAgent)
+            .header("Referer", "https://mooc1.chaoxing.com/")
+            .build()
+
+        val html = client.newCall(req).execute().use { resp ->
+            if (isLoginResponse(resp)) throw ChaoxingAuthException("学习通登录已失效，请重新登录")
+            if (!resp.isSuccessful) return emptyList()
+            resp.body?.string().orEmpty()
+        }
+        if (html.isBlank()) return emptyList()
+        return parseSchoolExamTableHtml(html, url, now).mapNotNull { it.toStudyTask(courses) }
+    }
+
+    private fun isLoginResponse(resp: Response): Boolean {
+        val host = resp.request.url.host
+        if (host.contains("passport", ignoreCase = true)) return true
+        val path = resp.request.url.encodedPath
+        return path.contains("/login", ignoreCase = true) && !path.contains("exam", ignoreCase = true)
+    }
+
+    private inline fun <T> runCatchingNonAuth(block: () -> T): Result<T> =
+        runCatching(block).onFailure { if (it is ChaoxingAuthException) throw it }
 
     private fun normalizeEpochMillis(raw: Long): Long {
         if (raw <= 0L) return 0L
@@ -469,7 +549,6 @@ class ChaoxingApiClient {
         internal fun parseWorkListHtml(
             html: String,
             course: ChaoxingCourseInfo,
-            fallbackUrl: String,
             now: Long
         ): List<StudyTaskEntity> {
             val doc: Document = Jsoup.parse(html)
@@ -481,9 +560,12 @@ class ChaoxingApiClient {
                     ?.text()?.trim()
                     ?.ifBlank { null }
                     ?: row.selectFirst("p, a")?.text()?.trim().orEmpty()
-                if (title.isBlank()) continue
+                if (isPlaceholderTitle(title)) continue
 
-                val dataLink = row.attr("data").ifBlank { row.attr("onclick") }
+                val dataLink = row.attr("data").trim()
+                    .takeIf { it.isNotBlank() && !it.startsWith("javascript", ignoreCase = true) }
+                    ?: row.attr("onclick").trim()
+                if (dataLink.isBlank()) continue
                 val lowerLink = dataLink.lowercase()
 
                 // 已提交/已批阅/已过期的作业链接为 /work/view 或 selectWorkQuestionYiPiYue（而非 dowork）
@@ -555,7 +637,7 @@ class ChaoxingApiClient {
                     courseId = course.courseId,
                     classId = course.classId,
                     deadlineMillis = parsedDeadline,
-                    actionUrl = dataLink.ifBlank { fallbackUrl },
+                    actionUrl = dataLink,
                     extraInfo = when {
                         metaText.contains("待重做") -> "待重做"
                         else -> ""
@@ -566,29 +648,32 @@ class ChaoxingApiClient {
         }
 
         /**
-         * 解析超星考试列表 HTML：
-         * 1. 严格剔除已完成/已交卷/批阅中/已结束/已过期/缺考/未参加/已有分数的考试。
-         * 2. 准确区分「进行中」与「未开始」，并从时间区间中提取对应截止/开考时间。
+         * 解析单课程考试列表（mooc2/exam/list）HTML：
+         * 1. 只接受列表项，不再回退到 tr.dataTr（那是全校考试表的表格结构）。
+         * 2. 标题不能取首列序号（td:first-child），并拒绝纯数字标题。
+         * 3. 严格剔除已完成/已交卷/批阅中/已结束/已过期/缺考/未参加/已有分数的考试。
          */
         internal fun parseExamListHtml(
             html: String,
             course: ChaoxingCourseInfo,
-            fallbackUrl: String,
             now: Long
         ): List<StudyTaskEntity> {
             val doc: Document = Jsoup.parse(html)
-            val rows = selectListRows(doc)
+            val rows = selectExamListRows(doc)
             val items = mutableListOf<StudyTaskEntity>()
 
             for (row in rows) {
-                val title = row.selectFirst("p.overHidden2, .overHidden2, .tit, .examName, td:first-child")
+                val title = row.selectFirst("p.overHidden2, .overHidden2, .tit, .examName")
                     ?.text()?.trim()
                     ?.ifBlank { null }
                     ?: row.selectFirst("p, a")?.text()?.trim().orEmpty()
-                if (title.isBlank()) continue
+                if (isPlaceholderTitle(title)) continue
 
-                val dataLink = row.attr("data").ifBlank { row.attr("onclick") }
+                val dataLink = row.attr("data").trim()
+                    .takeIf { it.isNotBlank() && !it.startsWith("javascript", ignoreCase = true) }
+                    ?: row.attr("onclick").trim()
                 val lowerLink = dataLink.lowercase()
+                if (!looksLikeExamLink(lowerLink)) continue
                 val isViewOnlyExam = (
                     lowerLink.contains("/exam/view") ||
                         lowerLink.contains("exam/look") ||
@@ -624,10 +709,10 @@ class ChaoxingApiClient {
                 if (!isOngoing && !isNotStarted) continue
 
                 val timeSource = listOf(timeText, ariaText, bodyWithoutTitle)
-                    .firstOrNull { it.isNotBlank() && (extractAllDateTimesMillis(it).isNotEmpty() || parseRemainingFromText(it, now) != null) }
+                    .firstOrNull { it.isNotBlank() && (extractAllDateTimesMillis(it, now).isNotEmpty() || parseRemainingFromText(it, now) != null) }
                     .orEmpty()
 
-                val timestamps = extractAllDateTimesMillis(timeSource)
+                val timestamps = extractAllDateTimesMillis(timeSource, now)
                 val (effectiveTime, stateLabel) = when {
                     timestamps.size >= 2 -> {
                         val startTs = timestamps[0]
@@ -650,7 +735,7 @@ class ChaoxingApiClient {
                     }
                 }
 
-                val examIdKey = Regex("""(?:examId|testPaperId|id)=(\d+)""").find(dataLink)?.groupValues?.getOrNull(1)
+                val examIdKey = Regex("""(?:examId|testPaperId|tId|id)=(\d+)""").find(dataLink)?.groupValues?.getOrNull(1)
                     ?: title.hashCode().toString()
 
                 items += StudyTaskEntity(
@@ -661,11 +746,184 @@ class ChaoxingApiClient {
                     courseId = course.courseId,
                     classId = course.classId,
                     deadlineMillis = effectiveTime,
-                    actionUrl = dataLink.ifBlank { fallbackUrl },
+                    actionUrl = dataLink,
                     extraInfo = stateLabel
                 )
             }
             return items
+        }
+
+        /**
+         * 解析全校考试表（exam-ans/exam/test/examcode/examlist）：
+         * 表格列通常是 序号/名称/时间/时长/考试状态/作答状态/分数/方式，
+         * 标题必须取「名称」列而不是首列序号；课程归属来自行内链接 refer 参数的 courseId/classId。
+         */
+        internal fun parseSchoolExamTableHtml(
+            html: String,
+            fallbackUrl: String,
+            now: Long
+        ): List<ChaoxingSchoolExam> {
+            val doc = Jsoup.parse(html)
+            val table = doc.selectFirst("table.dataTable") ?: doc.selectFirst("table")
+            val rawRows = (table?.select("tr.dataTr") ?: doc.select("tr.dataTr"))
+            val columns = resolveExamTableColumns(table)
+            val items = mutableListOf<ChaoxingSchoolExam>()
+
+            for (row in rawRows) {
+                val cells = row.select("td")
+                if (cells.size < 6) continue
+
+                fun cell(index: Int?): String =
+                    index?.takeIf { it in cells.indices }?.let { cells[it].text().trim() }.orEmpty()
+
+                val title = cell(columns.title).ifBlank { cell(1) }
+                if (isPlaceholderTitle(title)) continue
+
+                val examStatus = cell(columns.examStatus)
+                val answerStatus = cell(columns.answerStatus)
+                val statusText = listOf(examStatus, answerStatus).filter { it.isNotBlank() }.joinToString(" ")
+                val scoreText = cell(columns.score)
+
+                if (EXAM_FINISHED_KEYWORDS.any { statusText.contains(it) }) continue
+                if (scoreText.isNotBlank() && SCORE_REGEX.containsMatchIn(stripDurationForScoreCheck(scoreText))) continue
+
+                val stateSource = statusText.ifBlank { row.text() }
+                val isOngoing = EXAM_ONGOING_KEYWORDS.any { stateSource.contains(it) }
+                val isNotStarted = EXAM_NOT_STARTED_KEYWORDS.any { stateSource.contains(it) }
+                if (!isOngoing && !isNotStarted) continue
+
+                val timeText = cell(columns.time)
+                val bodyWithoutTitle = row.text().replaceFirst(title, "").trim()
+                val timeSource = listOf(timeText, bodyWithoutTitle)
+                    .firstOrNull { it.isNotBlank() && (extractAllDateTimesMillis(it, now).isNotEmpty() || parseRemainingFromText(it, now) != null) }
+                    .orEmpty()
+                val timestamps = extractAllDateTimesMillis(timeSource, now)
+                val (effectiveTime, stateLabel) = when {
+                    timestamps.size >= 2 -> {
+                        val startTs = timestamps[0]
+                        val endTs = timestamps[1]
+                        if (endTs <= now) continue
+                        if (isNotStarted || startTs > now) startTs to "未开始" else endTs to "进行中"
+                    }
+                    timestamps.size == 1 -> {
+                        val ts = timestamps[0]
+                        if (ts <= now) continue
+                        ts to if (isNotStarted) "未开始" else "进行中"
+                    }
+                    else -> {
+                        val rem = parseRemainingFromText(timeSource, now) ?: 0L
+                        rem to if (isNotStarted) "未开始" else "进行中"
+                    }
+                }
+
+                val (actionUrl, params) = extractSchoolExamAction(row, columns.action, fallbackUrl)
+                items += ChaoxingSchoolExam(
+                    title = title,
+                    courseId = params.firstNonBlank("courseId", "courseid", "moocId", "moocid"),
+                    classId = params.firstNonBlank("classId", "classid", "clazzId", "clazzid"),
+                    examId = params.firstNonBlank("examId", "tId", "testPaperId", "id"),
+                    actionUrl = actionUrl,
+                    deadlineMillis = effectiveTime,
+                    stateLabel = stateLabel
+                )
+            }
+            return items.distinctBy { listOf(it.courseId, it.classId, it.title, it.deadlineMillis) }
+        }
+
+        private data class ExamTableColumns(
+            val title: Int? = 1,
+            val time: Int? = 2,
+            val examStatus: Int? = 4,
+            val answerStatus: Int? = 5,
+            val score: Int? = 6,
+            val action: Int? = null
+        )
+
+        private fun resolveExamTableColumns(table: Element?): ExamTableColumns {
+            val headers = table?.select("thead th, tr:has(th) th")
+                ?.map { it.text().trim() }
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            if (headers.size < 6) return ExamTableColumns()
+            fun indexOf(vararg keys: String): Int? =
+                headers.indexOfFirst { header -> keys.any { header.contains(it) } }.takeIf { it >= 0 }
+            val actionIndex = headers.indexOfLast { it.contains("操作") || it.contains("进入") || it.contains("查看") }
+                .takeIf { it >= 0 }
+            return ExamTableColumns(
+                title = indexOf("名称", "标题", "考试科目", "科目"),
+                time = indexOf("剩余时间", "考试时间", "时间", "剩余"),
+                examStatus = indexOf("考试状态"),
+                answerStatus = indexOf("作答状态", "答卷状态", "提交状态"),
+                score = indexOf("分数", "成绩"),
+                action = actionIndex
+            )
+        }
+
+        private fun extractSchoolExamAction(
+            row: Element,
+            actionIndex: Int?,
+            fallbackUrl: String
+        ): Pair<String, Map<String, String>> {
+            val cells = row.select("td")
+            val scope = actionIndex?.let { cells.getOrNull(it) } ?: row
+            val onclickEl = scope.selectFirst("[onclick]") ?: row.selectFirst("[onclick]")
+            val linkEl = scope.selectFirst("a[href]") ?: row.selectFirst("a[href]")
+            val onclick = onclickEl?.attr("onclick").orEmpty()
+            val rawFromOnclick = Regex("""\bgo\(\s*(['"])(.*?)\1\s*\)""").find(onclick)?.groupValues?.getOrNull(2).orEmpty()
+            val rawHref = linkEl?.attr("href").orEmpty()
+                .takeIf { it.isNotBlank() && !it.startsWith("javascript", ignoreCase = true) }
+                .orEmpty()
+            val raw = rawFromOnclick.ifBlank { rawHref }
+            val actionUrl = when {
+                raw.isBlank() -> fallbackUrl
+                raw.startsWith("http://", true) || raw.startsWith("https://", true) -> raw
+                raw.startsWith("/") -> "https://mooc1.chaoxing.com$raw"
+                else -> "https://mooc1.chaoxing.com/$raw"
+            }
+            val params = mutableMapOf<String, String>()
+            params += queryParams(actionUrl)
+            val refer = params["refer"].orEmpty()
+            if (refer.isNotBlank()) {
+                val decoded = runCatching { URLDecoder.decode(refer, "UTF-8") }.getOrDefault(refer)
+                val referUrl = when {
+                    decoded.startsWith("http://", true) || decoded.startsWith("https://", true) -> decoded
+                    decoded.startsWith("/") -> "https://mooc1.chaoxing.com$decoded"
+                    else -> "https://mooc1.chaoxing.com/$decoded"
+                }
+                params += queryParams(referUrl)
+            }
+            return actionUrl to params
+        }
+
+        private fun queryParams(url: String): Map<String, String> {
+            val parsed = url.toHttpUrlOrNull() ?: return emptyMap()
+            val result = linkedMapOf<String, String>()
+            for (i in 0 until parsed.querySize) {
+                result[parsed.queryParameterName(i)] = parsed.queryParameterValue(i).orEmpty()
+            }
+            return result
+        }
+
+        private fun Map<String, String>.firstNonBlank(vararg keys: String): String =
+            keys.firstNotNullOfOrNull { key -> this[key]?.takeIf { it.isNotBlank() } }.orEmpty()
+
+        private fun looksLikeExamLink(lowerLink: String): Boolean =
+            lowerLink.isNotBlank() && (
+                lowerLink.contains("exam") ||
+                    lowerLink.contains("testpaper") ||
+                    lowerLink.contains("reversiontest")
+                )
+
+        private fun isPlaceholderTitle(title: String): Boolean {
+            val trimmed = title.trim()
+            if (trimmed.isEmpty()) return true
+            return trimmed.all { it.isDigit() || it in ".-_/ " }
+        }
+
+        private fun selectExamListRows(doc: Document): List<Element> {
+            val bottomItems = doc.select("div.bottomList ul li")
+            if (bottomItems.isNotEmpty()) return bottomItems
+            return doc.select("li[onclick*=goTask], li[data]")
         }
 
         private fun stripDurationForScoreCheck(text: String): String {
@@ -688,18 +946,18 @@ class ChaoxingApiClient {
             parseRemainingFromText(text, now)?.let { return it }
 
             // 2. 提取所有具体日期时间；如果是时间区间（开始 ~ 截止），取最后一个作为截止时间
-            val allTs = extractAllDateTimesMillis(text)
+            val allTs = extractAllDateTimesMillis(text, now)
             return allTs.lastOrNull()
         }
 
-        internal fun extractAllDateTimesMillis(text: String): List<Long> {
+        internal fun extractAllDateTimesMillis(text: String, now: Long = System.currentTimeMillis()): List<Long> {
             if (text.isBlank()) return emptyList()
             val results = mutableListOf<Long>()
             val zone = ZoneId.systemDefault()
-            val currentYear = LocalDate.now().year
+            val currentYear = Instant.ofEpochMilli(now).atZone(zone).year
 
             // 匹配 yyyy-MM-dd HH:mm 或 yyyy/MM/dd HH:mm 或 yyyy年MM月dd日 HH:mm
-            val fullDateRegex = Regex("""(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?\s+(\d{1,2}):(\d{2})""")
+            val fullDateRegex = Regex("""(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?\s*(\d{1,2}):(\d{2})""")
             fullDateRegex.findAll(text).forEach { m ->
                 val y = m.groupValues[1].toIntOrNull() ?: return@forEach
                 val mo = m.groupValues[2].toIntOrNull() ?: return@forEach
@@ -712,16 +970,20 @@ class ChaoxingApiClient {
             }
             if (results.isNotEmpty()) return results
 
-            // 匹配不带年份的 MM-dd HH:mm 或 MM/dd HH:mm 或 MM月dd日 HH:mm
-            val shortDateRegex = Regex("""(?<!\d[-/年])(\d{1,2})[-/月](\d{1,2})日?\s+(\d{1,2}):(\d{2})""")
+            // 匹配不带年份的 MM-dd HH:mm 或 MM/dd HH:mm 或 MM月dd日 HH:mm；
+            // 按离 now 最近的年份补全，避免 12 月把次年 1 月的考试误判成今年已过期。
+            val shortDateRegex = Regex("""(?<!\d[-/年])(\d{1,2})[-/月](\d{1,2})日?\s*(\d{1,2}):(\d{2})""")
             shortDateRegex.findAll(text).forEach { m ->
                 val mo = m.groupValues[1].toIntOrNull() ?: return@forEach
                 val d = m.groupValues[2].toIntOrNull() ?: return@forEach
                 val h = m.groupValues[3].toIntOrNull() ?: return@forEach
                 val mi = m.groupValues[4].toIntOrNull() ?: return@forEach
-                runCatching {
-                    results += LocalDateTime.of(currentYear, mo, d, h, mi).atZone(zone).toInstant().toEpochMilli()
+                val candidates = listOf(currentYear - 1, currentYear, currentYear + 1).mapNotNull { y ->
+                    runCatching {
+                        LocalDateTime.of(y, mo, d, h, mi).atZone(zone).toInstant().toEpochMilli()
+                    }.getOrNull()
                 }
+                candidates.minByOrNull { kotlin.math.abs(it - now) }?.let { results += it }
             }
             return results
         }

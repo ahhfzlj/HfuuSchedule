@@ -7,12 +7,32 @@ import android.content.Intent
 import android.os.Build
 import com.hfuu.schedule.MainActivity
 import com.hfuu.schedule.data.model.AgendaEventEntity
+import com.hfuu.schedule.data.model.AgendaRepeatRule
 
 object AgendaReminderScheduler {
 
-    fun scheduleOrCancel(context: Context, event: AgendaEventEntity) {
+    fun scheduleOrCancel(context: Context, event: AgendaEventEntity, nowMillis: Long = System.currentTimeMillis()) {
+        val occurrenceStart = event.nextOccurrenceStartMillis(nowMillis)
+        val triggerAt = event.reminderTriggerFor(occurrenceStart, nowMillis)
+        scheduleAt(context, event, triggerAt, occurrenceStart)
+    }
+
+    /** 重复日程本次提醒触发后，继续预约下一次发生时刻的提醒。 */
+    fun scheduleNextAfterOccurrence(context: Context, event: AgendaEventEntity, occurrenceStartMillis: Long) {
+        if (event.repeatEnum() == AgendaRepeatRule.NEVER) return
+        val nextStart = event.nextOccurrenceStartMillis(occurrenceStartMillis + 1)
+        if (nextStart <= occurrenceStartMillis) return
+        val now = System.currentTimeMillis()
+        scheduleAt(context, event, event.reminderTriggerFor(nextStart, now), nextStart)
+    }
+
+    private fun scheduleAt(
+        context: Context,
+        event: AgendaEventEntity,
+        triggerAt: Long?,
+        occurrenceStartMillis: Long
+    ) {
         AgendaReminderReceiver.ensureChannel(context)
-        val triggerAt = event.reminderTriggerMillis()
         if (triggerAt == null) {
             cancel(context, event.id)
             return
@@ -30,7 +50,8 @@ object AgendaReminderScheduler {
             context = context,
             eventId = event.id,
             title = "【${event.tagEnum().label}】${event.title}",
-            subtitle = subtitle
+            subtitle = subtitle,
+            occurrenceStartMillis = occurrenceStartMillis
         )
 
         runCatching {
@@ -64,7 +85,7 @@ object AgendaReminderScheduler {
     fun cancel(context: Context, eventId: Long) {
         if (eventId <= 0L) return
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val pi = buildPendingIntent(context, eventId, "", "")
+        val pi = buildPendingIntent(context, eventId, "", "", 0L)
         runCatching {
             alarmManager.cancel(pi)
             pi.cancel()
@@ -75,13 +96,15 @@ object AgendaReminderScheduler {
         context: Context,
         eventId: Long,
         title: String,
-        subtitle: String
+        subtitle: String,
+        occurrenceStartMillis: Long
     ): PendingIntent {
         val intent = Intent(context, AgendaReminderReceiver::class.java).apply {
             data = android.net.Uri.parse("hfuu://agenda/$eventId")
             putExtra(AgendaReminderReceiver.EXTRA_EVENT_ID, eventId)
             putExtra(AgendaReminderReceiver.EXTRA_TITLE, title)
             putExtra(AgendaReminderReceiver.EXTRA_SUBTITLE, subtitle)
+            putExtra(AgendaReminderReceiver.EXTRA_OCCURRENCE_START, occurrenceStartMillis)
         }
         return PendingIntent.getBroadcast(
             context,

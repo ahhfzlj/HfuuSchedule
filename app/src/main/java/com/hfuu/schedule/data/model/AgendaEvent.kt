@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 
 enum class AgendaRepeatRule(val label: String) {
@@ -119,28 +120,42 @@ data class AgendaEventEntity(
         if (repeatEnum() == AgendaRepeatRule.NEVER || startMillis >= nowMillis) {
             return startMillis
         }
-        var dt = startDateTime(zone)
+        val rule = repeatEnum()
+        val startDt = startDateTime(zone)
         val nowDt = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDateTime()
-        var guard = 0
-        while (dt.isBefore(nowDt) && guard < 1000) {
-            dt = when (repeatEnum()) {
-                AgendaRepeatRule.DAILY -> dt.plusDays(1)
-                AgendaRepeatRule.WEEKLY -> dt.plusWeeks(1)
-                AgendaRepeatRule.MONTHLY -> dt.plusMonths(1)
-                AgendaRepeatRule.YEARLY -> dt.plusYears(1)
-                AgendaRepeatRule.NEVER -> break
-            }
-            guard++
+        if (!startDt.isBefore(nowDt)) return startMillis
+        val estimated = when (rule) {
+            AgendaRepeatRule.DAILY -> ChronoUnit.DAYS.between(startDt, nowDt)
+            AgendaRepeatRule.WEEKLY -> ChronoUnit.WEEKS.between(startDt, nowDt)
+            AgendaRepeatRule.MONTHLY -> ChronoUnit.MONTHS.between(startDt, nowDt)
+            AgendaRepeatRule.YEARLY -> ChronoUnit.YEARS.between(startDt, nowDt)
+            AgendaRepeatRule.NEVER -> return startMillis
+        }
+        fun occurrenceAt(k: Long): LocalDateTime = when (rule) {
+            AgendaRepeatRule.DAILY -> startDt.plusDays(k)
+            AgendaRepeatRule.WEEKLY -> startDt.plusWeeks(k)
+            AgendaRepeatRule.MONTHLY -> startDt.plusMonths(k)
+            AgendaRepeatRule.YEARLY -> startDt.plusYears(k)
+            AgendaRepeatRule.NEVER -> startDt
+        }
+        // 每次都从原始开始日期推进，避免 1 月 31 日按月重复经 2 月后永久漂移到 28 日。
+        var step = estimated.coerceAtLeast(1L)
+        var dt = occurrenceAt(step)
+        while (dt.isBefore(nowDt)) {
+            step++
+            dt = occurrenceAt(step)
         }
         return dt.atZone(zone).toInstant().toEpochMilli()
     }
 
-    fun reminderTriggerMillis(nowMillis: Long = System.currentTimeMillis()): Long? {
+    fun reminderTriggerFor(occurrenceStartMillis: Long, nowMillis: Long = System.currentTimeMillis()): Long? {
         if (!reminderEnabled && !countdownEnabled) return null
         if (isCompleted) return null
-        val nextStart = nextOccurrenceStartMillis(nowMillis)
         val leadMs = if (reminderEnabled) abs(reminderMinutesBefore) * 60_000L else 0L
-        val trigger = nextStart - leadMs
-        return if (trigger > nowMillis) trigger else if (nextStart > nowMillis) nextStart else null
+        val trigger = occurrenceStartMillis - leadMs
+        return if (trigger > nowMillis) trigger else if (occurrenceStartMillis > nowMillis) occurrenceStartMillis else null
     }
+
+    fun reminderTriggerMillis(nowMillis: Long = System.currentTimeMillis()): Long? =
+        reminderTriggerFor(nextOccurrenceStartMillis(nowMillis), nowMillis)
 }
