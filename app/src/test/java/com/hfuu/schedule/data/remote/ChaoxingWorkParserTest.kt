@@ -64,4 +64,65 @@ class ChaoxingWorkParserTest {
         """.trimIndent()
         assertTrue(ChaoxingApiClient.parseWorkListHtml(html, course, now).isEmpty())
     }
+    @Test
+    fun onlyActionableWorkWithMatchingCourseAndIdSurvives() {
+        fun row(path: String, status: String = "未交") = """
+            <li data="$path"><p class="overHidden2">课程论文</p><span class="status">$status</span>
+            <span class="time">截止 12-30 11:59 剩余3天</span></li>
+        """
+        val html = """<div class="bottomList"><ul>
+            ${row("/work/dowork?workId=45")}
+            ${row("/work/dowork?workId=46", "已提交")}
+            ${row("/work/dowork?workId=47&amp;courseId=333")}
+            ${row("/work/list?workId=48")}
+            ${row("/work/dowork?workId=")}
+            ${row("https://example.org/work/dowork?workId=49")}
+        </ul></div>"""
+        val task = ChaoxingApiClient.parseWorkListHtml(html, course, now).single()
+        assertEquals("hw_100_200_45", task.id)
+        assertEquals(LocalDateTime.of(2026, 12, 30, 11, 59).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), task.deadlineMillis)
+    }
+
+    @Test
+    fun signInsDoNotInventDeadlinesOrAcceptEmptyIds() {
+        val json = kotlinx.serialization.json.Json.parseToJsonElement("""
+            {"data":{"activeList":[
+                {"id":7,"status":1,"activeType":2,"nameFour":"剩余时间未知"},
+                {"id":8,"status":1,"activeType":2,"userStatus":1,"nameFour":"剩余5分钟"},
+                {"id":"","status":1,"activeType":2,"nameFour":"剩余5分钟"}
+            ]}}
+        """) as kotlinx.serialization.json.JsonObject
+        val task = ChaoxingApiClient().parseActiveSignIns(json, course, now).single()
+        assertEquals("sign_100_7", task.id)
+        assertEquals(0L, task.deadlineMillis)
+    }
+
+    @Test
+    fun localCompletionOnlySurvivesForTheSameTaskUnlessRedoIsRequested() {
+        val old = com.hfuu.schedule.data.model.StudyTaskEntity(
+            "hw_100_200_1", "HOMEWORK", "课程论文", course.name, "100", "200", now, isCompleted = true
+        )
+        val fresh = old.copy(isCompleted = false, deadlineMillis = now + 1000)
+        fun completed(task: com.hfuu.schedule.data.model.StudyTaskEntity) =
+            com.hfuu.schedule.data.repository.mergeStudyProgress(listOf(task), listOf(old)).single().isCompleted
+        assertTrue(completed(fresh))
+        assertTrue(!completed(fresh.copy(extraInfo = "待重做")))
+        assertTrue(!completed(fresh.copy(classId = "300")))
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun failedRequestsCannotClearAllTasks() {
+        ChaoxingApiClient.checkSyncResult(emptyList(), incomplete = true)
+    }
+
+    @Test
+    fun partialFailureOnlyRetainsCurrentTasksFromAffectedPage() {
+        val work = com.hfuu.schedule.data.model.StudyTaskEntity(
+            "hw_100_200_1", "HOMEWORK", "课程论文", course.name, "100", "200", now + 60000
+        )
+        val cache = listOf(work, work.copy(id = "past", deadlineMillis = now), work.copy(id = "other", classId = "201"))
+        val failed = setOf(FailedStudyPage(StudyTaskType.HOMEWORK, "100", "200"))
+        assertEquals(listOf(work), com.hfuu.schedule.data.repository.mergeStudyProgress(emptyList(), cache, failed, now))
+    }
+
 }

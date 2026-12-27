@@ -66,7 +66,7 @@ class ChaoxingExamParserTest {
     @Test
     fun schoolExamTableUsesNameColumnNotSequenceNumber() {
         val now = nowOf(2026, 12, 26, 22, 59)
-        val rows = ChaoxingApiClient.parseSchoolExamTableHtml(schoolTableHtml, "https://fallback", now)
+        val rows = ChaoxingApiClient.parseSchoolExamTableHtml(schoolTableHtml, now)
 
         assertEquals(1, rows.size)
         val row = rows.single()
@@ -82,7 +82,7 @@ class ChaoxingExamParserTest {
     @Test
     fun schoolExamRowIsAttributedOnlyToMatchingCourse() {
         val now = nowOf(2026, 12, 26, 22, 59)
-        val rows = ChaoxingApiClient.parseSchoolExamTableHtml(schoolTableHtml, "https://fallback", now)
+        val rows = ChaoxingApiClient.parseSchoolExamTableHtml(schoolTableHtml, now)
         val tasks = rows.mapNotNull { it.toStudyTask(listOf(courseA, courseB)) }
 
         assertEquals(1, tasks.size)
@@ -108,9 +108,9 @@ class ChaoxingExamParserTest {
             </tbody></table>
         """.trimIndent()
         val now = nowOf(2026, 12, 26, 22, 59)
-        val rows = ChaoxingApiClient.parseSchoolExamTableHtml(html, "https://fallback", now)
+        val rows = ChaoxingApiClient.parseSchoolExamTableHtml(html, now)
 
-        assertEquals(1, rows.size)
+        assertTrue(rows.isEmpty())
         assertTrue(rows.mapNotNull { it.toStudyTask(listOf(courseA, courseB)) }.isEmpty())
     }
 
@@ -174,7 +174,70 @@ class ChaoxingExamParserTest {
         val html = """<html><head><title>用户登录</title></head><body><form><input type="password" name="pwd"></form></body></html>"""
         val now = nowOf(2026, 12, 26, 22, 59)
         assertTrue(ChaoxingApiClient.parseExamListHtml(html, courseA, now).isEmpty())
-        assertTrue(ChaoxingApiClient.parseSchoolExamTableHtml(html, "https://fallback", now).isEmpty())
+        assertTrue(ChaoxingApiClient.parseSchoolExamTableHtml(html, now).isEmpty())
     }
+    private val december = nowOf(2026, 12, 26, 11, 6)
+
+    @Test
+    fun entryCourseCannotClaimUnrelatedSemesterExamsEvenInOldCache() {
+        val anchor = ChaoxingCourseInfo("100", "200", "数据结构与算法")
+        for (subject in listOf("毛泽东思想和中国特色社会主义理论体系概论", "习近平新时代中国特色社会主义思想概论")) {
+            val title = "2026-2027学年第一学期《$subject》考试"
+            val html = schoolTableHtml.replace("高等数学（上）期末考试", title)
+                .replace("2026-12-29 19:00~2026-12-29 21:00", "01-08 12:30")
+            val exam = ChaoxingApiClient.parseSchoolExamTableHtml(html, december).single()
+            assertEquals(millisOf(2027, 1, 8, 12, 30), exam.deadlineMillis)
+            assertTrue(exam.toStudyTask(listOf(anchor)) == null)
+            assertTrue(!examTitleMatchesCourse(title, anchor.name))
+            assertEquals(subject, exam.toStudyTask(listOf(anchor.copy(name = subject)))?.courseName)
+        }
+    }
+
+    @Test
+    fun schoolExamRequiresConsistentCourseClassAndAction() {
+        val row = ChaoxingApiClient.parseSchoolExamTableHtml(schoolTableHtml, december).single()
+        assertTrue(row.toStudyTask(listOf(courseA.copy(classId = "201"))) == null)
+        for ((before, after) in listOf(
+            "enc=abc" to "courseId=300&amp;classId=400",
+            "classId%3D200" to "classId%3D",
+            "examId%3D999" to "examId%3D",
+            "reVersionTestStartNew%3F" to "examcode%2Fexamlist%3F",
+            "<th>名称</th>" to "<th></th>",
+            "<td></td>" to "<td>0</td>"
+        )) {
+            assertTrue(after, ChaoxingApiClient.parseSchoolExamTableHtml(
+                schoolTableHtml.replace(before, after), december
+            ).isEmpty())
+        }
+        val emptyHeader = schoolTableHtml.replace("<th>序号</th>", "<th></th>")
+        assertEquals(row, ChaoxingApiClient.parseSchoolExamTableHtml(emptyHeader, december).single())
+    }
+
+    @Test
+    fun courseRowsRejectWrongContextAndKeepDistinctIdsAndMixedYearWindow() {
+        fun row(params: String, status: String = "未开始", title: String = "期末考试") = """
+            <li data="/exam-ans/exam/test/reVersionTestStartNew?$params">
+            <p class="overHidden2">$title</p><span class="status">$status</span>
+            <span class="time">2026-12-26 10:00 ~ 12-26 12:00</span></li>
+        """
+        val html = """<div class="bottomList"><ul>
+            ${row("courseid=100&amp;clazzid=200&amp;examId=8")}
+            ${row("courseid=100&amp;clazzid=200&amp;examId=9")}
+            ${row("courseid=100&amp;clazzid=201&amp;examId=10")}
+            ${row("courseid=300&amp;examId=11")}
+            ${row("courseid=100")}
+            ${row("examId=12", "已交卷")}
+            ${row("examId=13", title = "第一学期《数据结构》考试")}
+            </ul></div>"""
+        val tasks = ChaoxingApiClient.parseExamListHtml(html, courseA, december)
+        assertEquals(listOf("exam_100_200_8", "exam_100_200_9"), tasks.map { it.id })
+        assertTrue(tasks.all { it.extraInfo == "进行中" && it.deadlineMillis == millisOf(2026, 12, 26, 12, 0) })
+    }
+
+    @Test(expected = ChaoxingAuthException::class)
+    fun loginBodyOnSuccessfulResponseAbortsSync() {
+        ChaoxingApiClient.checkLoginHtml("""<html><form action="/login"><input type="password"></form></html>""")
+    }
+
 }
 

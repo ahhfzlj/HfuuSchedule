@@ -2,7 +2,7 @@
 
 为合肥大学学生设计的 Android 课表。导入教务课程后，可以查下一堂课、单独调整某一周、管理日程和学习通任务。
 
-**[下载 2.0.1 Fluid 安装包](https://github.com/ahhfzlj/HfuuSchedule/releases/download/v2.0.1/HfuuSchedule-2.0.1-Fluid.apk)** · [本版变更及校验信息](CHANGELOG.md) · [历史版本](https://github.com/ahhfzlj/HfuuSchedule/releases)
+**[下载 2.0.2 Fluid 安装包](https://github.com/ahhfzlj/HfuuSchedule/releases/download/v2.0.2/HfuuSchedule-2.0.2-Fluid.apk)** · [本版变更及校验信息](CHANGELOG.md) · [历史版本](https://github.com/ahhfzlj/HfuuSchedule/releases)
 
 支持 Android 8.0 及以上。发布附件为关闭调试开关的个人体验包，使用本地 Android Debug 证书签名。自行编译的版本可能签名不同，卸载旧版前请先备份。
 

@@ -101,8 +101,11 @@ fun StudyScreen(
     onOpenChaoxingLogin: () -> Unit
 ) {
     val context = LocalContext.current
-    val tasks by viewModel.studyTasks.collectAsState()
+    val cachedTasks by viewModel.studyTasks.collectAsState()
     val accountState by viewModel.accountState.collectAsState()
+    val tasks = remember(cachedTasks, accountState.chaoxingConnected) {
+        if (accountState.chaoxingConnected) cachedTasks.filterNot { it.id.startsWith("demo_") } else cachedTasks
+    }
     val isSyncing by viewModel.isSyncingChaoxing.collectAsState()
 
     val colors = AppTheme.colors
@@ -637,7 +640,7 @@ private fun StudyTaskCard(now: Long, task: StudyTaskEntity, onClick: () -> Unit)
                     fontWeight = FontWeight.SemiBold,
                     color = if (task.isCompleted) colors.textTertiary else colors.textPrimary,
                     textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                    maxLines = 1,
+                    maxLines = if (taskType == StudyTaskType.EXAM) 3 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = if (isMasses) 44.dp else 0.dp)
                 )
@@ -654,7 +657,8 @@ private fun StudyTaskCard(now: Long, task: StudyTaskEntity, onClick: () -> Unit)
                         fontSize = 13.sp,
                         color = colors.textSecondary
                     )
-                    if (task.extraInfo.isNotBlank()) {
+                    if (task.extraInfo.isNotBlank() && task.extraInfo != task.formatRemaining(now) &&
+                        !(task.isNotStartedExam() && task.deadlineMillis in 1L..now)) {
                         Text(
                             text = task.extraInfo,
                             fontFamily = if (isMasses) FontFamily.Monospace else FontFamily.Default,

@@ -18,15 +18,37 @@ import com.hfuu.schedule.data.model.HfuuDefaults
 import com.hfuu.schedule.data.model.ScheduleMemoEntity
 import com.hfuu.schedule.data.model.SemesterConfig
 import com.hfuu.schedule.data.model.StudyTaskEntity
+import com.hfuu.schedule.data.model.StudyTaskType
 import com.hfuu.schedule.data.model.TimeSlot
 import com.hfuu.schedule.data.model.UserProfile
 import com.hfuu.schedule.data.remote.ChaoxingApiClient
+import com.hfuu.schedule.data.remote.FailedStudyPage
 import com.hfuu.schedule.data.remote.ChaoxingSyncResult
 import com.hfuu.schedule.data.remote.JwxtCourseParser
 import com.hfuu.schedule.data.remote.JwxtImportResult
 import com.hfuu.schedule.reminder.AgendaReminderScheduler
 import com.hfuu.schedule.ui.theme.AppUiStyle
+import com.hfuu.schedule.data.remote.examTitleMatchesCourse
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.Flow
+
+internal fun mergeStudyProgress(
+    fresh: List<StudyTaskEntity>,
+    cached: List<StudyTaskEntity>,
+    failedPages: Set<FailedStudyPage> = emptySet(),
+    now: Long = System.currentTimeMillis()
+): List<StudyTaskEntity> {
+    val completed = cached.filter { it.isCompleted }.associateBy { it.id }
+    val retained = cached.filter { task ->
+        !task.id.startsWith("demo_") && task.deadlineMillis > now && failedPages.any { it.covers(task) }
+    }
+    return fresh.map { task ->
+        val previous = completed[task.id]
+        if (previous != null && previous.title == task.title && previous.courseId == task.courseId &&
+            previous.classId == task.classId && task.extraInfo != "待重做"
+        ) task.copy(isCompleted = true) else task
+    }.plus(retained).distinctBy { it.id }
+}
 
 class ScheduleRepository(context: Context) {
 
@@ -84,7 +106,9 @@ class ScheduleRepository(context: Context) {
     }
 
     val coursesFlow: Flow<List<CourseEntity>> = courseDao.observeAllCourses()
-    val studyTasksFlow: Flow<List<StudyTaskEntity>> = studyDao.observeAllTasks()
+    val studyTasksFlow: Flow<List<StudyTaskEntity>> = studyDao.observeAllTasks().map { tasks ->
+        tasks.filter { it.taskType() != StudyTaskType.EXAM || examTitleMatchesCourse(it.title, it.courseName) }
+    }
     val memosFlow: Flow<List<ScheduleMemoEntity>> = memoDao.observeAllMemos()
     val agendaEventsFlow: Flow<List<AgendaEventEntity>> = agendaDao.observeAllEvents()
     val timeSlotsFlow: Flow<List<TimeSlot>> = prefs.timeSlotsFlow
@@ -164,13 +188,14 @@ class ScheduleRepository(context: Context) {
 
     fun getSavedJwxtUsername(): String = secureStore.getJwxtUsername()
 
-    suspend fun saveChaoxingSession(account: String, cookie: String) {
+    private val sessionLock = Mutex()
+
+    suspend fun saveChaoxingSession(account: String, cookie: String) = sessionLock.withLock {
         secureStore.saveChaoxingSession(account, cookie)
         prefs.updateAccountState {
             it.copy(
                 chaoxingConnected = true,
-                chaoxingAccount = account.ifBlank { "学习通已授权" },
-                chaoxingLastSyncMillis = System.currentTimeMillis()
+                chaoxingAccount = account.ifBlank { "学习通已授权" }
             )
         }
     }
@@ -178,27 +203,18 @@ class ScheduleRepository(context: Context) {
     suspend fun syncChaoxingTasks(): Result<ChaoxingSyncResult> {
         val cookie = secureStore.getChaoxingCookie()
         if (cookie.isBlank()) {
-            // 未绑定真实学习通 Cookie 时刷新演示数据时间戳，方便体验完整交互
-            val demo = HfuuDefaults.demoStudyTasks()
-            studyDao.replaceAll(demo)
-            prefs.updateAccountState {
-                it.copy(
-                    chaoxingCourseCount = 12,
-                    chaoxingLastSyncMillis = System.currentTimeMillis()
-                )
-            }
-            return Result.success(
-                ChaoxingSyncResult(
-                    courseCount = 12,
-                    tasks = demo,
-                    message = "当前为演示模式；连接学习通账号后可同步真实待办"
-                )
-            )
+            return Result.failure(IllegalStateException("请先连接学习通，已保留本地待办"))
         }
 
         val result = chaoxingClient.syncAll(cookie)
-        result.onSuccess { sync ->
-            studyDao.replaceAll(sync.tasks)
+        val sync = result.getOrElse { return result }
+        sessionLock.withLock {
+            if (cookie != secureStore.getChaoxingCookie()) {
+                return Result.failure(IllegalStateException("学习通账号已变更，已放弃旧同步"))
+            }
+            db.withTransaction {
+                studyDao.replaceAll(mergeStudyProgress(sync.tasks, studyDao.snapshot(), sync.failedPages))
+            }
             prefs.updateAccountState {
                 it.copy(
                     chaoxingConnected = true,
@@ -214,13 +230,15 @@ class ScheduleRepository(context: Context) {
         studyDao.updateCompleted(taskId, completed)
     }
 
-    suspend fun disconnectChaoxing() {
+    suspend fun disconnectChaoxing() = sessionLock.withLock {
         secureStore.clearChaoxingSession()
+        studyDao.deleteAll()
         prefs.updateAccountState {
             it.copy(
                 chaoxingConnected = false,
                 chaoxingAccount = "",
-                chaoxingCourseCount = 0
+                chaoxingCourseCount = 0,
+                chaoxingLastSyncMillis = 0L
             )
         }
     }
@@ -308,8 +326,9 @@ class ScheduleRepository(context: Context) {
         memoDao.updateDone(memoId, done)
     }
 
-    suspend fun unbindAllAccounts() {
+    suspend fun unbindAllAccounts() = sessionLock.withLock {
         secureStore.clearAll()
+        studyDao.deleteAll()
         prefs.updateAccountState {
             AccountConnectionState(localAccountSignedIn = false)
         }
